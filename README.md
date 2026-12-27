@@ -1,6 +1,8 @@
 # 🐟 Ethasfish Farms — v3
 
-Premium Nile Tilapia from Lake Victoria — modern e-commerce platform, an agentic admin/CRM portal, and an autonomous AI sales agent. M-Pesa payments, automatic SMS/WhatsApp receipts, hatchery & consultancy services.
+**Live Website:** [https://www.ethasfishfarms.com/](https://www.ethasfishfarms.com/) · [Online Shop](https://www.ethasfishfarms.com/shop) · [Aquaculture Services](https://www.ethasfishfarms.com/services) · [Our Farm](https://www.ethasfishfarms.com/farm) · [Contact](https://www.ethasfishfarms.com/contact)
+
+**Ethasfish Farms** (also known as **Ethas Fish Farm** or **Ethas Farms**) — Premium hormone-free Nile Tilapia from Lake Victoria offshore cages and freshwater ponds at Othany East, Seme Sub-County, Kisumu County, Kenya. Certified disease-free fingerlings, 25% crude protein floating fish feeds, and tilapia & African catfish aquaculture consultancy across Kisumu, Kakamega, Western Kenya, and Nairobi — backed by a modern e-commerce platform, M-Pesa STK push payments, automatic SMS/WhatsApp receipts, an agentic admin/CRM portal, and an autonomous AI sales agent.
 
 ## ✨ What's new in v3
 
@@ -205,11 +207,15 @@ A web version is also available at `/receipt?order=ORDER_NUMBER` — printable &
 - Fuller CRM views (lead pipeline board, customer 360)
 - Clerk-based MFA enforcement for staff roles
 
-## 🤝 Support
+## 🤝 Support & Official Links
 
-For business questions: hello@ethasfish.co.ke
-For technical issues with this codebase: contact your developer.
+- **Website:** [https://www.ethasfishfarms.com/](https://www.ethasfishfarms.com/)
+- **Order Fresh Tilapia, Fingerlings & Feeds:** [https://www.ethasfishfarms.com/shop](https://www.ethasfishfarms.com/shop)
+- **Hatchery & Aquaculture Consultancy:** [https://www.ethasfishfarms.com/services](https://www.ethasfishfarms.com/services)
+- **XML Sitemap:** [https://www.ethasfishfarms.com/sitemap.xml](https://www.ethasfishfarms.com/sitemap.xml)
+- **AI / LLM Summary:** [https://www.ethasfishfarms.com/llms.txt](https://www.ethasfishfarms.com/llms.txt)
+- **Business Enquiries:** info@ethasfarms.co.ke · +254 737 548998 / +254 712 696427
 
 ---
 
-Built with care for **Ethasfish Farms** — Othany East, Seme, Kisumu County, Kenya 🇰🇪
+Built with care for **[Ethasfish Farms](https://www.ethasfishfarms.com/)** — Othany East, Seme, Kisumu County, Kenya 🇰🇪
