@@ -1,7 +1,9 @@
+import type { Metadata } from 'next';
 import { SignUp } from '@clerk/nextjs';
 import { CLERK_ENABLED } from '@/lib/identity-client';
+import { NOINDEX_ROBOTS } from '@/lib/seo';
 
-export const metadata = { title: 'Create Account' };
+export const metadata: Metadata = { title: 'Create Account', robots: NOINDEX_ROBOTS };
 
 export default function SignUpPage() {
   if (!CLERK_ENABLED) {

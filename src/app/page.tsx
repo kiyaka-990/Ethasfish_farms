@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowRight, Fish, Leaf, Award, Truck, Shield, Sparkles, GraduationCap, Wheat, Microscope, Bell } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
@@ -6,6 +7,17 @@ import ProductCard from '@/components/ProductCard';
 import HeroCarousel, { DEFAULT_HERO_SLIDES } from '@/components/HeroCarousel';
 import Reveal from '@/components/Reveal';
 import NewsletterSignup from '@/components/NewsletterSignup';
+import JsonLd from '@/components/JsonLd';
+import FaqSection from '@/components/FaqSection';
+import { HOME_FAQS, buildPageMetadata, buildProductCatalogSchema } from '@/lib/seo';
+
+export const metadata: Metadata = buildPageMetadata({
+  title: 'Ethasfish Farms — Fresh Nile Tilapia, Fingerlings & Aquaculture in Kenya',
+  absoluteTitle: true,
+  description:
+    'Order fresh Lake Victoria Nile Tilapia online in Kenya with M-Pesa. Hormone-free whole fish & fillets from Othany East, Seme, Kisumu, plus certified fingerlings, 25% protein floating fish feeds, and tilapia & catfish aquaculture consultancy.',
+  path: '/'
+});
 
 // Rendered per request, not baked at build time: the hero (edited from
 // Admin > Site Content) and the product list must reflect CMS/DB changes
@@ -28,6 +40,7 @@ export default async function HomePage() {
 
   return (
     <div className="relative">
+      <JsonLd data={buildProductCatalogSchema(products as any)} />
       <HeroCarousel slides={hero.slides} />
 
       {/* TRUST STRIP */}
@@ -162,6 +175,15 @@ export default async function HomePage() {
           </Reveal>
         </div>
       </section>
+
+      {/* ANSWER-FIRST FAQ FOR AEO */}
+      <FaqSection
+        id="home-faq"
+        titlePre="Frequently asked"
+        titleAccent="questions"
+        intro="Direct answers about buying fresh Lake Victoria Nile tilapia, certified fingerlings, floating fish feeds, and tilapia & catfish aquaculture in Kenya."
+        faqs={HOME_FAQS}
+      />
     </div>
   );
 }

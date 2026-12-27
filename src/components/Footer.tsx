@@ -23,7 +23,7 @@ export default function Footer() {
           </div>
 
           <div>
-            <h4 className="text-xs uppercase tracking-[0.2em] font-bold text-muted mb-4">Explore</h4>
+            <p className="text-xs uppercase tracking-[0.2em] font-bold text-muted mb-4">Explore</p>
             <ul className="space-y-2 text-sm">
               <li><Link href="/shop" className="text-secondary hover:text-[var(--accent)] transition-colors">Shop</Link></li>
               <li><Link href="/services" className="text-secondary hover:text-[var(--accent)] transition-colors">Services</Link></li>
@@ -34,7 +34,7 @@ export default function Footer() {
           </div>
 
           <div>
-            <h4 className="text-xs uppercase tracking-[0.2em] font-bold text-muted mb-4">Contact</h4>
+            <p className="text-xs uppercase tracking-[0.2em] font-bold text-muted mb-4">Contact</p>
             <ul className="space-y-3 text-sm">
               <li className="flex items-start gap-2 text-secondary">
                 <MapPin className="w-4 h-4 mt-0.5 flex-shrink-0 text-[var(--accent)]" />

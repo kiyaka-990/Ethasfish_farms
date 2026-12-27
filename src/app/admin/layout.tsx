@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { UserButton, SignOutButton } from '@clerk/nextjs';
@@ -7,8 +8,13 @@ import { LayoutDashboard, Package, ShoppingBag, MessageSquare, LayoutTemplate, I
 import Logo from '@/components/Logo';
 import ThemeToggle from '@/components/ThemeToggle';
 import AdminMobileNav from './AdminMobileNav';
+import { NOINDEX_ROBOTS } from '@/lib/seo';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = {
+  title: 'Admin Portal',
+  robots: NOINDEX_ROBOTS
+};
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   if (!CLERK_ENABLED) {

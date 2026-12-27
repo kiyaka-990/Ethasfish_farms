@@ -54,7 +54,7 @@ export function buildReceiptText(p: ReceiptPayload): string {
     `Always pay through the official Ethasfish till number.`,
     ``,
     `Thank you for your order! 🐟`,
-    `Track: ${process.env.NEXT_PUBLIC_SITE_URL || 'https://ethasfish.co.ke'}/track?order=${p.orderNumber}`
+    `Track: ${process.env.NEXT_PUBLIC_SITE_URL || 'https://www.ethasfishfarms.com'}/track?order=${p.orderNumber}`
   ].filter(Boolean).join('\n');
 }
 
@@ -135,7 +135,7 @@ export async function sendEmailReceipt(p: ReceiptPayload, email: string): Promis
           <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:18px;font-weight:bold;color:#1C6EA8;"><span>Grand Total</span><span>${fmtKsh(p.total)}</span></div>
         </div>
         <p style="margin-top:16px;font-size:12px;color:#5B7190;text-align:center;">All transactions are done in real-time. Always pay through our official till number.</p>
-        <p style="margin-top:8px;font-size:12px;color:#5B7190;text-align:center;"><a href="${process.env.NEXT_PUBLIC_SITE_URL || ''}/track?order=${p.orderNumber}" style="color:#1C6EA8;">Track your order →</a></p>
+        <p style="margin-top:8px;font-size:12px;color:#5B7190;text-align:center;"><a href="${process.env.NEXT_PUBLIC_SITE_URL || 'https://www.ethasfishfarms.com'}/track?order=${p.orderNumber}" style="color:#1C6EA8;">Track your order →</a></p>
       </div>
     `;
     const res = await fetch('https://api.resend.com/emails', {

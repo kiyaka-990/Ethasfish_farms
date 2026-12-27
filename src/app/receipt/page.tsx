@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
@@ -5,9 +6,10 @@ import { fmtKsh } from '@/lib/utils';
 import { CheckCircle2, MessageCircle } from 'lucide-react';
 import Logo from '@/components/Logo';
 import ReceiptActions from '@/components/ReceiptActions';
+import { NOINDEX_ROBOTS } from '@/lib/seo';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'Receipt' };
+export const metadata: Metadata = { title: 'Receipt', robots: NOINDEX_ROBOTS };
 
 export default async function ReceiptPage({ searchParams }: { searchParams: Promise<{ order?: string }> }) {
   const { order: orderNumber } = await searchParams;

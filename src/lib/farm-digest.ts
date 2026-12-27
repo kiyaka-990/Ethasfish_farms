@@ -102,7 +102,7 @@ export async function buildFarmDigest({ from, to }: DigestWindow): Promise<strin
   if (!silent.length) lines.push('• All active devices reported.');
   for (const d of silent) lines.push(`• ${d.name}${d.zone ? ` (${d.zone})` : ''}`);
 
-  const site = process.env.NEXT_PUBLIC_SITE_URL || 'https://ethasfish.co.ke';
+  const site = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.ethasfishfarms.com';
   lines.push('', `Open the portal: ${site}/admin/farm`);
   return `🐟 Ethasfish daily digest${lines.join('\n')}`;
 }

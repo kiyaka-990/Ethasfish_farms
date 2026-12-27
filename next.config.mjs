@@ -15,11 +15,32 @@ const nextConfig = {
   // need to land somewhere instead of a 404.
   async redirects() {
     return [
+      // Canonicalize apex domain -> www.ethasfishfarms.com with a permanent
+      // redirect so Google indexes a single canonical host without duplicates.
+      {
+        source: '/:path*',
+        has: [{ type: 'host', value: 'ethasfishfarms.com' }],
+        destination: 'https://www.ethasfishfarms.com/:path*',
+        permanent: true
+      },
       { source: '/login', destination: '/sign-in', permanent: true },
       { source: '/signin', destination: '/sign-in', permanent: true },
       { source: '/admin/login', destination: '/sign-in', permanent: true },
       { source: '/register', destination: '/sign-up', permanent: true },
       { source: '/signup', destination: '/sign-up', permanent: true }
+    ];
+  },
+  async headers() {
+    const noIndexHeader = [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }];
+    return [
+      { source: '/admin/:path*', headers: noIndexHeader },
+      { source: '/api/:path*', headers: noIndexHeader },
+      { source: '/account/:path*', headers: noIndexHeader },
+      { source: '/driver/:path*', headers: noIndexHeader },
+      { source: '/receipt', headers: noIndexHeader },
+      { source: '/order', headers: noIndexHeader },
+      { source: '/sign-in/:path*', headers: noIndexHeader },
+      { source: '/sign-up/:path*', headers: noIndexHeader }
     ];
   }
 };

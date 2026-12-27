@@ -2,6 +2,13 @@
 import { useState } from 'react';
 import { MessageCircle, Mail, Phone, MapPin, Send, Clock, Sparkles, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import JsonLd from '@/components/JsonLd';
+import FaqSection from '@/components/FaqSection';
+import {
+  CONTACT_FAQS,
+  buildBreadcrumbSchema,
+  buildContactPageSchema
+} from '@/lib/seo';
 
 export default function ContactPage() {
   const [form, setForm] = useState({ name: '', contact: '', subject: 'general', message: '' });
@@ -23,6 +30,13 @@ export default function ContactPage() {
 
   return (
     <div className="px-4 py-16">
+      <JsonLd data={buildContactPageSchema()} />
+      <JsonLd
+        data={buildBreadcrumbSchema([
+          { name: 'Home', path: '/' },
+          { name: 'Contact', path: '/contact' }
+        ])}
+      />
       <div className="max-w-6xl mx-auto">
         {/* HEADER */}
         <div className="text-center mb-16 relative">
@@ -69,6 +83,9 @@ export default function ContactPage() {
         </div>
 
         {/* FORM + INFO */}
+        <h2 className="font-display text-2xl md:text-3xl font-bold text-primary mb-6 text-center">
+          Direct Enquiries, Bulk Supply &amp; Aquaculture Support
+        </h2>
         <div className="grid lg:grid-cols-5 gap-6">
           <form onSubmit={handleSubmit} className="lg:col-span-3 glass-strong rounded-3xl p-8 space-y-5 relative overflow-hidden">
             <div className="absolute -top-20 -right-20 w-60 h-60 rounded-full bg-gradient-to-br from-[var(--accent)]/15 to-transparent animate-blob" />
@@ -155,6 +172,14 @@ export default function ContactPage() {
           </div>
         </div>
       </div>
+
+      <FaqSection
+        id="contact-faq"
+        titlePre="Contact &amp; wholesale"
+        titleAccent="FAQ"
+        intro="Fast answers about WhatsApp ordering, wholesale tilapia for hotels and restaurants, farm pickup in Seme, and tilapia & catfish consultancy quotes."
+        faqs={CONTACT_FAQS}
+      />
     </div>
   );
 }

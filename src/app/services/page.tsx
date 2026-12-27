@@ -1,7 +1,28 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Microscope, Wheat, GraduationCap, ArrowRight, CheckCircle2, Users, Clock, Award } from 'lucide-react';
+import JsonLd from '@/components/JsonLd';
+import FaqSection from '@/components/FaqSection';
+import {
+  SERVICES_FAQS,
+  buildBreadcrumbSchema,
+  buildPageMetadata,
+  buildServicesSchema
+} from '@/lib/seo';
 
-export const metadata = { title: 'Services — Hatchery, Feeds & Consultancy' };
+export const metadata: Metadata = buildPageMetadata({
+  title: 'Aquaculture Services — Hatchery, Fingerlings, Fish Feeds & Consultancy in Kenya',
+  description:
+    'Certified Nile Tilapia hatchery & disease-free 3–5cm fingerlings, 25% crude protein floating fish feeds, and commercial tilapia & African catfish aquaculture consultancy across Kisumu, Western Kenya, and nationwide.',
+  path: '/services',
+  keywords: [
+    'aquaculture services Kenya',
+    'fish hatchery Kisumu',
+    'tilapia and catfish consultancy Kenya',
+    'pond construction and cage design Kenya',
+    'floating fish feed supplier Kenya'
+  ]
+});
 
 const services = [
   {
@@ -57,6 +78,13 @@ const services = [
 export default function ServicesPage() {
   return (
     <div>
+      <JsonLd data={buildServicesSchema()} />
+      <JsonLd
+        data={buildBreadcrumbSchema([
+          { name: 'Home', path: '/' },
+          { name: 'Services', path: '/services' }
+        ])}
+      />
       {/* HERO */}
       <section className="relative px-4 pt-12 pb-16 overflow-hidden">
         <div className="orb orb-1 animate-float" />
@@ -110,7 +138,10 @@ export default function ServicesPage() {
                   <h2 className="font-display text-3xl md:text-4xl font-bold text-primary">{s.title}</h2>
                   <p className="text-[var(--accent)] font-medium">{s.tagline}</p>
                   <p className="text-secondary leading-relaxed">{s.description}</p>
-                  <ul className="space-y-2 pt-2">
+                  <h3 className="text-xs uppercase tracking-[0.18em] font-bold text-muted pt-2">
+                    What&apos;s Included
+                  </h3>
+                  <ul className="space-y-2">
                     {s.bullets.map(b => (
                       <li key={b} className="flex items-start gap-2 text-sm text-secondary">
                         <CheckCircle2 className="w-4 h-4 text-[var(--accent)] mt-0.5 flex-shrink-0" />
@@ -129,7 +160,7 @@ export default function ServicesPage() {
       </section>
 
       {/* CTA */}
-      <section className="px-4 pb-24">
+      <section className="px-4 pb-12">
         <div className="max-w-4xl mx-auto glass-strong rounded-3xl p-12 text-center relative overflow-hidden">
           <div className="absolute inset-0 bg-gradient-to-br from-[var(--accent)]/10 via-transparent to-[var(--accent-light)]/10" />
           <div className="relative">
@@ -142,6 +173,14 @@ export default function ServicesPage() {
           </div>
         </div>
       </section>
+
+      <FaqSection
+        id="services-faq"
+        titlePre="Aquaculture services"
+        titleAccent="FAQ"
+        intro="Practical answers for Kenyan farmers on tilapia and catfish farm setup, hatchery fingerlings, feed conversion, and cooperative supply."
+        faqs={SERVICES_FAQS}
+      />
     </div>
   );
 }

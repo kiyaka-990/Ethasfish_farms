@@ -8,15 +8,43 @@ import AccessibilityMenu from '@/components/AccessibilityMenu';
 import ScrollProgressBar from '@/components/ScrollProgressBar';
 import CursorGlow from '@/components/CursorGlow';
 import AppClerkProvider from '@/components/AppClerkProvider';
+import JsonLd from '@/components/JsonLd';
+import {
+  BUSINESS_INFO,
+  CANONICAL_ORIGIN,
+  DEFAULT_KEYWORDS,
+  SITE_NAME,
+  buildOrganizationSchema
+} from '@/lib/seo';
 
 const sans = Inter({ subsets: ['latin'], variable: '--font-sans', display: 'swap' });
 const display = Space_Grotesk({ subsets: ['latin'], variable: '--font-display', display: 'swap', weight: ['500','600','700'] });
 
 export const metadata: Metadata = {
-  title: { default: 'Ethasfish Farms — Premium Nile Tilapia from Lake Victoria', template: '%s · Ethasfish Farms' },
-  description: 'Sustainably-farmed Nile Tilapia from Othany East, Seme, Kisumu County. Hormone-free, chemical-free. Order online with M-Pesa. Hatchery, fish feeds, aquaculture consultancy.',
-  keywords: ['tilapia kenya', 'fish farming kisumu', 'lake victoria fish', 'nile tilapia', 'fingerlings kenya', 'aquaculture consultancy', 'fish feeds kenya', 'ethasfish farms'],
-  authors: [{ name: 'Ethasfish Farms' }],
+  metadataBase: new URL(CANONICAL_ORIGIN),
+  title: {
+    default: 'Ethasfish Farms — Fresh Nile Tilapia, Fingerlings & Aquaculture in Kenya',
+    template: '%s · Ethasfish Farms'
+  },
+  description: BUSINESS_INFO.description,
+  keywords: DEFAULT_KEYWORDS,
+  authors: [{ name: SITE_NAME, url: CANONICAL_ORIGIN }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  alternates: {
+    canonical: '/'
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-video-preview': -1,
+      'max-image-preview': 'large',
+      'max-snippet': -1
+    }
+  },
   icons: {
     icon: [
       { url: '/favicon.svg', type: 'image/svg+xml' },
@@ -26,10 +54,26 @@ export const metadata: Metadata = {
   },
   manifest: '/site.webmanifest',
   openGraph: {
-    title: 'Ethasfish Farms — Premium Nile Tilapia from Lake Victoria',
-    description: 'Sustainably-farmed Nile Tilapia. Order online with M-Pesa.',
+    title: 'Ethasfish Farms — Fresh Nile Tilapia, Fingerlings & Aquaculture in Kenya',
+    description: BUSINESS_INFO.description,
+    url: CANONICAL_ORIGIN,
+    siteName: SITE_NAME,
     locale: 'en_KE',
-    type: 'website'
+    type: 'website',
+    images: [
+      {
+        url: '/opengraph-image',
+        width: 1200,
+        height: 630,
+        alt: 'Ethasfish Farms — Fresh Nile Tilapia, Fingerlings & Aquaculture in Kenya'
+      }
+    ]
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Ethasfish Farms — Fresh Nile Tilapia, Fingerlings & Aquaculture in Kenya',
+    description: BUSINESS_INFO.description,
+    images: ['/opengraph-image']
   }
 };
 
@@ -46,6 +90,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`${sans.variable} ${display.variable}`} suppressHydrationWarning>
       <body className="min-h-screen flex flex-col">
+        <JsonLd data={buildOrganizationSchema()} />
         <AccessibilityProvider>
           <AppClerkProvider>
             <a href="#main" className="skip-link">Skip to main content</a>

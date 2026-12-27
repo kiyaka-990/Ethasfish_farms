@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { UserButton } from '@clerk/nextjs';
@@ -5,9 +6,10 @@ import { ensureCustomerProfile, getStaffSession } from '@/lib/identity';
 import { prisma } from '@/lib/prisma';
 import { fmtKsh } from '@/lib/utils';
 import { Package, ArrowRight, LayoutDashboard } from 'lucide-react';
+import { NOINDEX_ROBOTS } from '@/lib/seo';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'My Account' };
+export const metadata: Metadata = { title: 'My Account', robots: NOINDEX_ROBOTS };
 
 export default async function AccountPage() {
   const customer = await ensureCustomerProfile();

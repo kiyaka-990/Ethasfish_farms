@@ -1,9 +1,11 @@
+import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { getStaffSession, CLERK_ENABLED } from '@/lib/identity';
 import DriverApp from './DriverApp';
+import { NOINDEX_ROBOTS } from '@/lib/seo';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'My Deliveries' };
+export const metadata: Metadata = { title: 'My Deliveries', robots: NOINDEX_ROBOTS };
 
 // Driver phone page. Same Clerk resolution as /admin but with its own
 // gate: drivers (and admins, for testing) get in; anyone else bounces.

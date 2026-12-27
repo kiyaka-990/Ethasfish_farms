@@ -179,7 +179,7 @@ export async function queueCommand(
 
 function alertText(alert: { severity: string; message: string; createdAt?: Date }): string {
   const icon = alert.severity === 'critical' ? '🚨' : alert.severity === 'warning' ? '⚠️' : 'ℹ️';
-  const site = process.env.NEXT_PUBLIC_SITE_URL || 'https://ethasfish.co.ke';
+  const site = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.ethasfishfarms.com';
   return (
     `${icon} Ethasfish farm alert (${alert.severity})\n\n` +
     `${alert.message}\n\n` +

@@ -1,7 +1,9 @@
+import type { Metadata } from 'next';
 import { SignIn } from '@clerk/nextjs';
 import { CLERK_ENABLED } from '@/lib/identity-client';
+import { NOINDEX_ROBOTS } from '@/lib/seo';
 
-export const metadata = { title: 'Sign In' };
+export const metadata: Metadata = { title: 'Sign In', robots: NOINDEX_ROBOTS };
 
 export default function SignInPage() {
   if (!CLERK_ENABLED) {

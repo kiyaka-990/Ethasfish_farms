@@ -1,11 +1,27 @@
+import type { Metadata } from 'next';
 import { MapPin, Clock, Phone, Heart, Brain, Bone, Dumbbell } from 'lucide-react';
 import { getSiteContent } from '@/lib/content';
+import JsonLd from '@/components/JsonLd';
+import FaqSection from '@/components/FaqSection';
+import { FARM_FAQS, buildBreadcrumbSchema, buildPageMetadata } from '@/lib/seo';
 
 // Rendered per request so gallery edits from Admin > Site Content appear
 // immediately instead of waiting for a rebuild/redeploy.
 export const dynamic = 'force-dynamic';
 
-export const metadata = { title: 'Our Farm at Othany East' };
+export const metadata: Metadata = buildPageMetadata({
+  title: 'Our Lake Victoria Fish Farm at Othany East, Seme, Kisumu',
+  description:
+    'Discover how Ethasfish Farms raises hormone-free Nile Tilapia in Lake Victoria offshore cages and freshwater ponds at Othany East, Seme, Kisumu County — 7–10 month rearing, hatchery fingerlings, and complete tilapia nutrition facts.',
+  path: '/farm',
+  keywords: [
+    'Lake Victoria fish farm',
+    'Othany East Seme fish farm',
+    'cage fish farming Kisumu County',
+    'tilapia nutrition facts Kenya',
+    'sustainable aquaculture Kenya'
+  ]
+});
 
 export interface GalleryItem { type: 'image' | 'video'; url: string; caption: string }
 
@@ -34,6 +50,12 @@ export default async function FarmPage() {
 
   return (
     <div>
+      <JsonLd
+        data={buildBreadcrumbSchema([
+          { name: 'Home', path: '/' },
+          { name: 'Our Farm', path: '/farm' }
+        ])}
+      />
       {/* HERO with parallax image */}
       <section className="relative h-[60vh] min-h-[420px] overflow-hidden">
         <div className="absolute inset-0 bg-cover bg-center animate-ken-burns" style={{ backgroundImage: "url('https://images.unsplash.com/photo-1758656911249-c0f1af7dcaec?w=1600&q=85')" }} />
@@ -205,6 +227,14 @@ export default async function FarmPage() {
           </div>
         </div>
       </section>
+
+      <FaqSection
+        id="farm-faq"
+        titlePre="About our farm"
+        titleAccent="FAQ"
+        intro="How our Lake Victoria offshore cages, freshwater ponds, hatchery, and farm tours work in Seme, Kisumu County."
+        faqs={FARM_FAQS}
+      />
     </div>
   );
 }
