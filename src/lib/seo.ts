@@ -60,10 +60,13 @@ export const BUSINESS_INFO = {
 
 export const DEFAULT_KEYWORDS = [
   'Ethasfish Farms',
+  'Ethasfish Farms Nairobi',
+  'Ethasfish Farms Kisumu',
   'Ethas Fish Farm',
   'Ethas Farms',
   'Ethasfish',
   'Nile tilapia Kenya',
+  'fresh tilapia Nairobi',
   'fresh tilapia Kisumu',
   'buy tilapia online Kenya',
   'Lake Victoria tilapia',
@@ -584,6 +587,11 @@ export const HOME_FAQS: FaqItem[] = [
     question: 'Where can I buy fresh Lake Victoria Nile tilapia online in Kenya?',
     answer:
       'You can order fresh, hormone-free Lake Victoria Nile tilapia directly online at www.ethasfishfarms.com/shop and pay securely via M-Pesa STK push. Ethasfish Farms harvests gutted whole tilapia and boneless fillets from our offshore cages in Othany East, Seme, Kisumu County, with same-day delivery across Kisumu and coordinated supply to Kakamega, Western Kenya, and Nairobi.'
+  },
+  {
+    question: 'Does Ethasfish Farms supply fresh Lake Victoria tilapia in Nairobi and Kisumu?',
+    answer:
+      'Yes. Ethasfish Farms operates its Lake Victoria farm and hatchery in Othany East, Seme, Kisumu County and distributes fresh, hormone-free Nile tilapia to both Kisumu and Nairobi outlets, as well as Kakamega and Western Kenya. Order online at www.ethasfishfarms.com/shop with M-Pesa or contact +254 737 548998 / +254 712 696427 for Nairobi and wholesale hotel deliveries.'
   },
   {
     question: 'Does Ethasfish Farms supply farmers in Kakamega, Kisumu, and across Western Kenya?',
