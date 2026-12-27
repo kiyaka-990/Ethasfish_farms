@@ -14,11 +14,25 @@ export default function Footer() {
               Premium Nile Tilapia from Lake Victoria — sustainably farmed at Othany East, Seme, Kisumu County. Hormone-free, chemical-free, zero plastic packaging.
             </p>
             <div className="mt-6 flex gap-2">
-              {[FacebookIcon, InstagramIcon, XIcon].map((Icon, i) => (
-                <a key={i} href="#" className="w-10 h-10 rounded-xl glass flex items-center justify-center hover:bg-[var(--surface-strong)] transition-colors" aria-label="Social link">
-                  <Icon className="w-4 h-4 text-secondary" />
-                </a>
-              ))}
+              {[
+                { Icon: FacebookIcon, href: process.env.NEXT_PUBLIC_SOCIAL_FACEBOOK || '#', label: 'Ethasfish Farms on Facebook' },
+                { Icon: InstagramIcon, href: process.env.NEXT_PUBLIC_SOCIAL_INSTAGRAM || '#', label: 'Ethasfish Farms on Instagram' },
+                { Icon: XIcon, href: process.env.NEXT_PUBLIC_SOCIAL_X || '#', label: 'Ethasfish Farms on X' }
+              ].map(({ Icon, href, label }) => {
+                const external = /^https?:\/\//i.test(href);
+                return (
+                  <a
+                    key={label}
+                    href={href}
+                    target={external ? '_blank' : undefined}
+                    rel={external ? 'noopener noreferrer me' : undefined}
+                    className="w-10 h-10 rounded-xl glass flex items-center justify-center hover:bg-[var(--surface-strong)] transition-colors"
+                    aria-label={label}
+                  >
+                    <Icon className="w-4 h-4 text-secondary" />
+                  </a>
+                );
+              })}
             </div>
           </div>
 

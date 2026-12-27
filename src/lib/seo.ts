@@ -15,12 +15,18 @@ export const SITE_NAME = 'Ethasfish Farms';
 
 export const BUSINESS_INFO = {
   name: 'Ethasfish Farms',
-  alternateName: 'Ethasfish Farms Kenya',
+  alternateName: [
+    'Ethas Fish Farm',
+    'Ethas Farms',
+    'Ethasfish',
+    'Ethas Fish Farms',
+    'Ethasfish Farms Kenya'
+  ],
   url: CANONICAL_ORIGIN,
   logo: `${CANONICAL_ORIGIN}/icon-512.png`,
   ogImage: `${CANONICAL_ORIGIN}/opengraph-image`,
   description:
-    'Sustainably farmed Nile Tilapia from Lake Victoria offshore cages and freshwater ponds in Othany East, Seme, Kisumu County, Kenya. Certified disease-free fingerlings, 25% crude protein floating fish feeds, and tilapia & catfish aquaculture consultancy with M-Pesa ordering and delivery across Kenya.',
+    'Ethasfish Farms (also known as Ethas Fish Farm or Ethas Farms) is a Lake Victoria aquaculture farm in Othany East, Seme, Kisumu County, Kenya. We supply fresh hormone-free Nile Tilapia, certified disease-free fingerlings, 25% crude protein floating fish feeds, and tilapia & African catfish consultancy across Kisumu, Kakamega, Western Kenya, and Nairobi with M-Pesa ordering.',
   email: 'info@ethasfarms.co.ke',
   phonePrimary: '+254737548998',
   phoneSecondary: '+254712696427',
@@ -35,19 +41,38 @@ export const BUSINESS_INFO = {
     latitude: -0.12,
     longitude: 34.55
   },
-  areasServed: ['Kisumu County', 'Nairobi', 'Western Kenya', 'Nyanza', 'Kenya']
+  areasServed: [
+    'Kisumu County',
+    'Kakamega County',
+    'Vihiga County',
+    'Siaya County',
+    'Bungoma County',
+    'Busia County',
+    'Homa Bay County',
+    'Migori County',
+    'Kisii County',
+    'Nairobi County',
+    'Western Kenya',
+    'Nyanza',
+    'Kenya'
+  ]
 } as const;
 
 export const DEFAULT_KEYWORDS = [
   'Ethasfish Farms',
+  'Ethas Fish Farm',
+  'Ethas Farms',
+  'Ethasfish',
   'Nile tilapia Kenya',
   'fresh tilapia Kisumu',
   'buy tilapia online Kenya',
   'Lake Victoria tilapia',
   'tilapia fingerlings Kenya',
+  'tilapia fingerlings Kakamega',
   'catfish fingerlings Kenya',
   'African catfish farming Kenya',
   'fish farming Kisumu',
+  'fish farm Western Kenya',
   'fish hatchery Kenya',
   'floating fish feeds Kenya',
   'tilapia fish feed 25% crude protein',
@@ -140,6 +165,13 @@ export const NOINDEX_ROBOTS: NonNullable<Metadata['robots']> = {
 /* ========================= JSON-LD BUILDERS ========================= */
 
 export function buildOrganizationSchema() {
+  const sameAs = [
+    process.env.NEXT_PUBLIC_SOCIAL_FACEBOOK,
+    process.env.NEXT_PUBLIC_SOCIAL_INSTAGRAM,
+    process.env.NEXT_PUBLIC_SOCIAL_X,
+    process.env.NEXT_PUBLIC_GOOGLE_MAPS_URL
+  ].filter((u): u is string => Boolean(u && /^https?:\/\//i.test(u.trim())));
+
   return {
     '@context': 'https://schema.org',
     '@graph': [
@@ -147,8 +179,9 @@ export function buildOrganizationSchema() {
         '@type': ['LocalBusiness', 'Organization'],
         '@id': `${CANONICAL_ORIGIN}/#organization`,
         name: BUSINESS_INFO.name,
-        alternateName: BUSINESS_INFO.alternateName,
+        alternateName: [...BUSINESS_INFO.alternateName],
         url: CANONICAL_ORIGIN,
+        ...(sameAs.length ? { sameAs } : {}),
         logo: {
           '@type': 'ImageObject',
           url: BUSINESS_INFO.logo,
@@ -543,19 +576,24 @@ export function buildContactPageSchema() {
 
 export const HOME_FAQS: FaqItem[] = [
   {
+    question: 'What is Ethasfish Farms (also searched as Ethas Fish Farm or Ethas Farms)?',
+    answer:
+      'Ethasfish Farms (also referred to as Ethas Fish Farm or Ethas Farms, online at www.ethasfishfarms.com) is a sustainable Kenyan aquaculture business based at Othany East, Seme Sub-County, Kisumu County on the shores of Lake Victoria. We farm hormone-free Nile tilapia in offshore cages and freshwater ponds, operate a certified fingerling hatchery, supply 25% crude protein floating fish feeds, and provide tilapia and catfish aquaculture consultancy across Kisumu, Kakamega, Western Kenya, and Nairobi.'
+  },
+  {
     question: 'Where can I buy fresh Lake Victoria Nile tilapia online in Kenya?',
     answer:
-      'You can order fresh, hormone-free Lake Victoria Nile tilapia directly online at www.ethasfishfarms.com/shop and pay securely via M-Pesa STK push. Ethasfish Farms harvests gutted whole tilapia and boneless fillets from our offshore cages in Othany East, Seme, Kisumu County, with same-day delivery across Kisumu and coordinated supply to Nairobi and Western Kenya.'
+      'You can order fresh, hormone-free Lake Victoria Nile tilapia directly online at www.ethasfishfarms.com/shop and pay securely via M-Pesa STK push. Ethasfish Farms harvests gutted whole tilapia and boneless fillets from our offshore cages in Othany East, Seme, Kisumu County, with same-day delivery across Kisumu and coordinated supply to Kakamega, Western Kenya, and Nairobi.'
+  },
+  {
+    question: 'Does Ethasfish Farms supply farmers in Kakamega, Kisumu, and across Western Kenya?',
+    answer:
+      'Yes. From our hatchery and farm in Seme, Kisumu County, Ethasfish Farms supplies certified 3–5cm Nile tilapia fingerlings, 25% crude protein floating fish feeds, fresh tilapia, and pond/cage consultancy to farmers, cooperatives, hotels, and buyers in Kakamega, Vihiga, Siaya, Bungoma, Busia, Homa Bay, Kisumu, and Nairobi.'
   },
   {
     question: 'Does Ethasfish Farms support both tilapia and catfish farming in Kenya?',
     answer:
       'Yes. Ethasfish Farms operates a certified Nile tilapia hatchery supplying disease-free 3–5cm fingerlings and also provides end-to-end aquaculture consultancy, pond design, water quality training, and high-protein floating fish feeds for both Nile tilapia and African catfish farmers across Kenya.'
-  },
-  {
-    question: 'How are Ethasfish Farms Nile tilapia raised?',
-    answer:
-      'Our Nile tilapia are stocked at 3–5cm in freshwater ponds and Lake Victoria offshore cages at a low-stress density of 4 to 6.67 fish per square metre. They are reared patiently for 7 to 10 months on 25% crude protein floating pellets in greened water, with zero growth hormones, zero antibiotics, and zero plastic packaging.'
   },
   {
     question: 'How much do Nile tilapia fingerlings cost in Kenya at Ethasfish Farms?',
@@ -566,11 +604,6 @@ export const HOME_FAQS: FaqItem[] = [
     question: 'How does M-Pesa payment and delivery work for online fish orders?',
     answer:
       'Add your preferred whole tilapia, fillets, fingerlings, or fish feed bags to your cart, enter your delivery address and M-Pesa phone number at checkout, and approve the STK push prompt on your phone. Once confirmed, you receive an instant WhatsApp/SMS receipt and can track delivery live on our Track Order page.'
-  },
-  {
-    question: 'What makes Lake Victoria cage-farmed tilapia healthier and tastier?',
-    answer:
-      'Offshore cages in Lake Victoria provide continuous natural water flow that keeps fish active, firm, and free of muddy off-flavours. Every 100g serving of Ethasfish Nile tilapia delivers 26g of lean protein, 54mcg of selenium, 380mg of potassium, vitamin B12, and just 96 calories and 2.3g of total fat.'
   }
 ];
 
@@ -593,7 +626,7 @@ export const SHOP_FAQS: FaqItem[] = [
   {
     question: 'How much is delivery and can I pick up from the farm?',
     answer:
-      'Standard same-day delivery across Kisumu County is KSh 200. For Nairobi, Western Kenya, wholesale hotel orders, or long-distance fingerling transport, message us on WhatsApp for scheduled dispatch. You can also collect orders directly at our Othany East, Seme farm Monday to Saturday.'
+      'Standard same-day delivery across Kisumu County is KSh 200. For Kakamega, Vihiga, Siaya, Bungoma, Busia, Homa Bay, Nairobi, wholesale hotel orders, or oxygenated fingerling transport across Western Kenya, message us on WhatsApp for scheduled dispatch. You can also collect orders directly at our Othany East, Seme farm Monday to Saturday.'
   },
   {
     question: 'How long does fresh tilapia stay fresh after delivery?',
@@ -626,7 +659,7 @@ export const SERVICES_FAQS: FaqItem[] = [
   {
     question: 'Do you supply bulk fingerlings and feeds for cooperatives, NGOs, and schools?',
     answer:
-      'Yes. Ethasfish Farms partners with aquaculture cooperatives, youth and women farming groups, schools, and commercial estates across Western Kenya and nationwide with discounted bulk rates on 1,000+ fingerling batches, 50kg/bulk feed orders, and on-site technical training.'
+      'Yes. Ethasfish Farms partners with aquaculture cooperatives, youth and women farming groups, schools, and commercial pond/cage farms across Kisumu, Kakamega, Vihiga, Siaya, Bungoma, Busia, Homa Bay, and nationwide with discounted bulk rates on 1,000+ fingerling batches, 50kg/bulk feed orders, and on-site technical training.'
   }
 ];
 
