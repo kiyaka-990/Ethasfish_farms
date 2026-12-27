@@ -123,7 +123,7 @@ export function buildPageMetadata(opts: {
       card: 'summary_large_image',
       title: fullTitle,
       description: opts.description,
-      images: ['/opengraph-image']
+      images: ['/twitter-image']
     }
   };
 }
@@ -157,11 +157,13 @@ export function buildOrganizationSchema() {
         },
         image: BUSINESS_INFO.ogImage,
         description: BUSINESS_INFO.description,
+        slogan: 'Premium Nile Tilapia from Lake Victoria — Hormone-Free, Chemical-Free, Zero Plastic',
         telephone: BUSINESS_INFO.phonePrimary,
         email: BUSINESS_INFO.email,
         priceRange: 'KES',
         currenciesAccepted: 'KES',
         paymentAccepted: 'M-Pesa, Cash',
+        hasMap: `https://maps.google.com/?q=${BUSINESS_INFO.geo.latitude},${BUSINESS_INFO.geo.longitude}`,
         address: {
           '@type': 'PostalAddress',
           ...BUSINESS_INFO.address
@@ -213,7 +215,17 @@ export function buildOrganizationSchema() {
           'Freshwater Pond Construction and Management',
           'Floating Fish Feeds (25% Crude Protein)',
           'Aquaculture Consultancy Kenya'
-        ]
+        ],
+        hasOfferCatalog: {
+          '@type': 'OfferCatalog',
+          name: 'Ethasfish Farms Aquaculture & Fresh Fish Catalog',
+          itemListElement: [
+            { '@type': 'OfferCatalog', name: 'Fresh Lake Victoria Whole & Filleted Nile Tilapia' },
+            { '@type': 'OfferCatalog', name: 'Certified 3–5cm Nile Tilapia Fingerlings' },
+            { '@type': 'OfferCatalog', name: '25% Crude Protein Floating Fish Feeds' },
+            { '@type': 'OfferCatalog', name: 'Tilapia & African Catfish Aquaculture Consultancy' }
+          ]
+        }
       },
       {
         '@type': 'WebSite',
@@ -337,6 +349,41 @@ const FALLBACK_CATALOG_PRODUCTS: CatalogProduct[] = [
 export function buildProductCatalogSchema(products: CatalogProduct[]) {
   const source = products.length > 0 ? products : FALLBACK_CATALOG_PRODUCTS;
   const sellable = source.filter((p) => p.type !== 'consultancy');
+  const priceValidUntil = `${new Date().getUTCFullYear() + 1}-12-31`;
+
+  const shippingDetails = {
+    '@type': 'OfferShippingDetails',
+    shippingRate: {
+      '@type': 'MonetaryAmount',
+      value: 200,
+      currency: 'KES'
+    },
+    shippingDestination: {
+      '@type': 'DefinedRegion',
+      addressCountry: 'KE'
+    },
+    deliveryTime: {
+      '@type': 'ShippingDeliveryTime',
+      handlingTime: {
+        '@type': 'QuantitativeValue',
+        minValue: 0,
+        maxValue: 1,
+        unitCode: 'DAY'
+      },
+      transitTime: {
+        '@type': 'QuantitativeValue',
+        minValue: 0,
+        maxValue: 1,
+        unitCode: 'DAY'
+      }
+    }
+  };
+
+  const returnPolicy = {
+    '@type': 'MerchantReturnPolicy',
+    applicableCountry: 'KE',
+    returnPolicyCategory: 'https://schema.org/MerchantReturnNotPermitted'
+  };
 
   return {
     '@context': 'https://schema.org',
@@ -352,6 +399,21 @@ export function buildProductCatalogSchema(products: CatalogProduct[]) {
       const inStock = product.variants.some((v) => v.stock > 0);
       const categoryUrl = `${CANONICAL_ORIGIN}/shop?type=${encodeURIComponent(product.type)}`;
 
+      const variantOffers = pricedVariants.map((v) => ({
+        '@type': 'Offer',
+        name: `${product.name} — ${v.label}`,
+        priceCurrency: 'KES',
+        price: v.priceKsh,
+        priceValidUntil,
+        itemCondition: 'https://schema.org/NewCondition',
+        availability:
+          v.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+        url: categoryUrl,
+        seller: { '@id': `${CANONICAL_ORIGIN}/#organization` },
+        shippingDetails,
+        hasMerchantReturnPolicy: returnPolicy
+      }));
+
       const offers =
         lowPrice !== undefined && highPrice !== undefined && pricedVariants.length > 1
           ? {
@@ -364,26 +426,17 @@ export function buildProductCatalogSchema(products: CatalogProduct[]) {
                 ? 'https://schema.org/InStock'
                 : 'https://schema.org/OutOfStock',
               url: categoryUrl,
-              seller: { '@id': `${CANONICAL_ORIGIN}/#organization` }
+              seller: { '@id': `${CANONICAL_ORIGIN}/#organization` },
+              offers: variantOffers
             }
-          : lowPrice !== undefined
-            ? {
-                '@type': 'Offer',
-                priceCurrency: 'KES',
-                price: lowPrice,
-                availability: inStock
-                  ? 'https://schema.org/InStock'
-                  : 'https://schema.org/OutOfStock',
-                url: categoryUrl,
-                seller: { '@id': `${CANONICAL_ORIGIN}/#organization` }
-              }
-            : undefined;
+          : variantOffers[0];
 
       return {
         '@type': 'ListItem',
         position: index + 1,
         item: {
           '@type': 'Product',
+          '@id': `${CANONICAL_ORIGIN}/shop#${product.slug}`,
           name: product.name,
           description: product.description,
           sku: product.slug,
@@ -392,6 +445,10 @@ export function buildProductCatalogSchema(products: CatalogProduct[]) {
           brand: {
             '@type': 'Brand',
             name: SITE_NAME
+          },
+          countryOfOrigin: {
+            '@type': 'Country',
+            name: 'Kenya'
           },
           category:
             product.type === 'fingerling'

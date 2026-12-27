@@ -29,8 +29,21 @@ export const metadata: Metadata = {
   description: BUSINESS_INFO.description,
   keywords: DEFAULT_KEYWORDS,
   authors: [{ name: SITE_NAME, url: CANONICAL_ORIGIN }],
+  applicationName: SITE_NAME,
+  category: 'Aquaculture & Fresh Seafood',
   creator: SITE_NAME,
   publisher: SITE_NAME,
+  formatDetection: {
+    telephone: true,
+    email: true,
+    address: true
+  },
+  other: {
+    'geo.region': 'KE-17',
+    'geo.placename': 'Othany East, Seme, Kisumu County, Kenya',
+    'geo.position': `${BUSINESS_INFO.geo.latitude};${BUSINESS_INFO.geo.longitude}`,
+    ICBM: `${BUSINESS_INFO.geo.latitude}, ${BUSINESS_INFO.geo.longitude}`
+  },
   alternates: {
     canonical: '/'
   },
@@ -73,7 +86,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'Ethasfish Farms — Fresh Nile Tilapia, Fingerlings & Aquaculture in Kenya',
     description: BUSINESS_INFO.description,
-    images: ['/opengraph-image']
+    images: ['/twitter-image']
   }
 };
 
