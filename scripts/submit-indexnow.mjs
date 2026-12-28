@@ -11,6 +11,11 @@ const URL_LIST = [
   `https://${HOST}/services`,
   `https://${HOST}/farm`,
   `https://${HOST}/contact`,
+  `https://${HOST}/blog`,
+  `https://${HOST}/blog/tilapia-price-kenya`,
+  `https://${HOST}/blog/buy-tilapia-fingerlings-kisumu-kenya`,
+  `https://${HOST}/blog/how-to-start-a-fish-farm-in-kenya`,
+  `https://${HOST}/blog/tilapia-farming-cost-kenya`,
   `https://${HOST}/track`,
   `https://${HOST}/llms.txt`
 ];
