@@ -384,7 +384,15 @@ const FALLBACK_CATALOG_PRODUCTS: CatalogProduct[] = [
 
 export function buildProductCatalogSchema(products: CatalogProduct[]) {
   const source = products.length > 0 ? products : FALLBACK_CATALOG_PRODUCTS;
-  const sellable = source.filter((p) => p.type !== 'consultancy');
+  // Google's Product snippet guidelines require every Product to carry `offers`
+  // (or review / aggregateRating). Quote-only items (consultancy, or products
+  // whose variants have no price yet) can't be marked up as Product, otherwise
+  // Search Console reports "Either offers, review, or aggregateRating should be
+  // specified" and marks the whole item invalid.
+  const sellable = source
+    .filter((p) => p.type !== 'consultancy')
+    .map((p) => ({ ...p, variants: p.variants.filter((v) => v.priceKsh > 0) }))
+    .filter((p) => p.variants.length > 0);
   const priceValidUntil = `${new Date().getUTCFullYear() + 1}-12-31`;
 
   const shippingDetails = {
@@ -428,14 +436,9 @@ export function buildProductCatalogSchema(products: CatalogProduct[]) {
     url: `${CANONICAL_ORIGIN}/shop`,
     numberOfItems: sellable.length,
     itemListElement: sellable.map((product, index) => {
-      const pricedVariants = product.variants.filter((v) => v.priceKsh > 0);
-      const prices = pricedVariants.map((v) => v.priceKsh);
-      const lowPrice = prices.length ? Math.min(...prices) : undefined;
-      const highPrice = prices.length ? Math.max(...prices) : undefined;
-      const inStock = product.variants.some((v) => v.stock > 0);
       const categoryUrl = `${CANONICAL_ORIGIN}/shop?type=${encodeURIComponent(product.type)}`;
 
-      const variantOffers = pricedVariants.map((v) => ({
+      const variantOffers = product.variants.map((v) => ({
         '@type': 'Offer',
         name: `${product.name} — ${v.label}`,
         priceCurrency: 'KES',
@@ -450,23 +453,10 @@ export function buildProductCatalogSchema(products: CatalogProduct[]) {
         hasMerchantReturnPolicy: returnPolicy
       }));
 
-      const offers =
-        lowPrice !== undefined && highPrice !== undefined && pricedVariants.length > 1
-          ? {
-              '@type': 'AggregateOffer',
-              priceCurrency: 'KES',
-              lowPrice,
-              highPrice,
-              offerCount: pricedVariants.length,
-              availability: inStock
-                ? 'https://schema.org/InStock'
-                : 'https://schema.org/OutOfStock',
-              url: categoryUrl,
-              seller: { '@id': `${CANONICAL_ORIGIN}/#organization` },
-              offers: variantOffers
-            }
-          : variantOffers[0];
-
+      // Variants are offers for the same product, not offers from multiple
+      // merchants, so expose them as a plain Offer list instead of wrapping
+      // them in an AggregateOffer (Google advises against AggregateOffer for
+      // product variants).
       return {
         '@type': 'ListItem',
         position: index + 1,
@@ -492,7 +482,7 @@ export function buildProductCatalogSchema(products: CatalogProduct[]) {
               : product.type === 'feed'
                 ? 'Floating Fish Feeds'
                 : 'Fresh Lake Victoria Fish',
-          ...(offers ? { offers } : {})
+          offers: variantOffers
         }
       };
     })
