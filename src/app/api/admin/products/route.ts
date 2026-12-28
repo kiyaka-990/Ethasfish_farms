@@ -6,6 +6,51 @@ import { clearBotCache } from '@/lib/chatbot';
 
 export const dynamic = 'force-dynamic';
 
+const MAX_PRICE_KSH = 100_000_000;
+const MAX_PIECES = 1_000_000;
+const MAX_STOCK = 1_000_000;
+
+// Shared validation for variant edits. Returns an error string, or null when valid.
+function validateVariantInput(input: {
+  productType: string;
+  label: string;
+  weight: string;
+  perItem: string | null;
+  pieces: number;
+  priceKsh: number;
+  stock: number;
+}): string | null {
+  if (!input.label || input.label.length > 60) return 'Label is required (max 60 characters)';
+  if (!input.weight || input.weight.length > 60) return 'Weight / quantity note is required (max 60 characters)';
+  if (input.perItem && input.perItem.length > 120) return 'Per-item note is too long (max 120 characters)';
+  if (!Number.isInteger(input.pieces) || input.pieces < 1 || input.pieces > MAX_PIECES) {
+    return 'Pieces must be a whole number of at least 1';
+  }
+  if (!Number.isInteger(input.priceKsh) || input.priceKsh > MAX_PRICE_KSH) {
+    return 'Price must be a whole number of KSh';
+  }
+  // Only quote-based (consultancy) variants may be unpriced. A KSh 0 price on
+  // any physical product would let customers check out for free.
+  if (input.productType === 'consultancy' ? input.priceKsh < 0 : input.priceKsh < 1) {
+    return input.productType === 'consultancy'
+      ? 'Price cannot be negative'
+      : 'Price must be at least KSh 1 (set the price before saving this product)';
+  }
+  if (!Number.isInteger(input.stock) || input.stock < 0 || input.stock > MAX_STOCK) {
+    return 'Stock must be a whole number of 0 or more';
+  }
+  return null;
+}
+
+function variantChanges(before: Record<string, unknown>, after: Record<string, unknown>) {
+  const fields = ['label', 'pieces', 'weight', 'perItem', 'priceKsh', 'stock', 'active'] as const;
+  const changes: Record<string, { from: unknown; to: unknown }> = {};
+  for (const f of fields) {
+    if (before[f] !== after[f]) changes[f] = { from: before[f], to: after[f] };
+  }
+  return changes;
+}
+
 export async function GET() {
   try {
     await requireStaff();
@@ -43,19 +88,49 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (type === 'updateVariant' && variantId) {
+      const existing = await prisma.productVariant.findUnique({
+        where: { id: variantId },
+        include: { product: true }
+      });
+      if (!existing) return NextResponse.json({ error: 'Variant not found' }, { status: 404 });
+
+      const label = typeof body.label === 'string' ? body.label.trim() : '';
+      const weight = typeof body.weight === 'string' ? body.weight.trim() : '';
+      const perItemRaw = typeof body.perItem === 'string' ? body.perItem.trim() : '';
+      const pieces = body.pieces === undefined || body.pieces === null || body.pieces === ''
+        ? existing.pieces
+        : Number(body.pieces);
+      const priceKsh = Number(body.priceKsh);
+      const stock = Number(body.stock);
+      const active = body.active === undefined ? existing.active : Boolean(body.active);
+
+      const input = { productType: existing.product.type, label, weight, perItem: perItemRaw || null, pieces, priceKsh, stock };
+      const validationError = validateVariantInput(input);
+      if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
+
+      const before = {
+        label: existing.label, pieces: existing.pieces, weight: existing.weight, perItem: existing.perItem,
+        priceKsh: existing.priceKsh, stock: existing.stock, active: existing.active
+      };
+      const after = { label, weight, perItem: perItemRaw || null, pieces, priceKsh, stock, active };
+      const changes = variantChanges(before, after);
+
       const updated = await prisma.productVariant.update({
         where: { id: variantId },
-        data: {
-          label: body.label,
-          weight: body.weight,
-          perItem: body.perItem ?? null,
-          priceKsh: parseInt(body.priceKsh, 10),
-          stock: parseInt(body.stock, 10),
-          active: body.active ?? true
-        }
+        data: after
       });
       clearBotCache(); // the bot picks up new prices instantly
-      await logActivity({ actorType: 'staff', actorId: staff.clerkUserId, actorName: staff.name, action: 'variant.update', entityType: 'ProductVariant', entityId: updated.id, summary: `updated variant "${updated.label}" → KSh ${updated.priceKsh}` });
+      const changedKeys = Object.keys(changes);
+      await logActivity({
+        actorType: 'staff',
+        actorId: staff.clerkUserId,
+        actorName: staff.name,
+        action: 'variant.update',
+        entityType: 'ProductVariant',
+        entityId: updated.id,
+        summary: `updated variant "${updated.label}" → KSh ${updated.priceKsh}${changedKeys.length ? ` (changed: ${changedKeys.join(', ')})` : ''}`,
+        metadata: { productId: existing.productId, before, after, changes }
+      });
       return NextResponse.json({ variant: updated });
     }
 
@@ -71,20 +146,35 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     if (body.type === 'createVariant') {
+      const product = await prisma.product.findUnique({ where: { id: body.productId } });
+      if (!product) return NextResponse.json({ error: 'Product not found' }, { status: 404 });
+
+      const label = typeof body.label === 'string' ? body.label.trim() : '';
+      const weight = typeof body.weight === 'string' ? body.weight.trim() : '';
+      const perItemRaw = typeof body.perItem === 'string' ? body.perItem.trim() : '';
+      const pieces = Number(body.pieces);
+      const priceKsh = Number(body.priceKsh);
+      const stock = Number(body.stock);
+
+      const input = { productType: product.type, label, weight, perItem: perItemRaw || null, pieces, priceKsh, stock };
+      const validationError = validateVariantInput(input);
+      if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
+
       const created = await prisma.productVariant.create({
         data: {
-          productId: body.productId,
-          label: body.label,
-          pieces: parseInt(body.pieces, 10) || 1,
-          weight: body.weight,
-          perItem: body.perItem ?? null,
-          priceKsh: parseInt(body.priceKsh, 10),
-          stock: parseInt(body.stock, 10) || 0,
-          sortOrder: parseInt(body.sortOrder, 10) || 99
+          productId: product.id,
+          label,
+          pieces,
+          weight,
+          perItem: perItemRaw || null,
+          priceKsh,
+          stock,
+          active: body.active === undefined ? true : Boolean(body.active),
+          sortOrder: Number.isInteger(Number(body.sortOrder)) && Number(body.sortOrder) > 0 ? Number(body.sortOrder) : 99
         }
       });
       clearBotCache();
-      await logActivity({ actorType: 'staff', actorId: staff.clerkUserId, actorName: staff.name, action: 'variant.create', entityType: 'ProductVariant', entityId: created.id, summary: `added variant "${created.label}"` });
+      await logActivity({ actorType: 'staff', actorId: staff.clerkUserId, actorName: staff.name, action: 'variant.create', entityType: 'ProductVariant', entityId: created.id, summary: `added variant "${created.label}" (${created.pieces} pcs, ${created.weight}) → KSh ${created.priceKsh}`, metadata: { productId: product.id, variant: input } });
       return NextResponse.json({ variant: created });
     }
 

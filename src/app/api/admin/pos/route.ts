@@ -68,7 +68,22 @@ export async function POST(req: NextRequest) {
       catch { return NextResponse.json({ error: 'Invalid Kenyan phone number' }, { status: 400 }); }
     }
 
-    const variantIds = (items as CartItemInput[]).map(i => i.variantId);
+    // Quantities must be positive whole numbers - negative/NaN values would
+    // corrupt the sale total and increment stock instead of decrementing it.
+    const requested = new Map<string, number>();
+    for (const item of items as CartItemInput[]) {
+      const variantId = item?.variantId;
+      const quantity = item?.quantity;
+      if (typeof variantId !== 'string' || !variantId) {
+        return NextResponse.json({ error: 'Invalid cart item' }, { status: 400 });
+      }
+      if (!Number.isInteger(quantity) || quantity < 1) {
+        return NextResponse.json({ error: 'Quantity must be a positive whole number' }, { status: 400 });
+      }
+      requested.set(variantId, (requested.get(variantId) || 0) + quantity);
+    }
+
+    const variantIds = [...requested.keys()];
     const variants = await prisma.productVariant.findMany({
       where: { id: { in: variantIds }, active: true },
       include: { product: true }
@@ -78,22 +93,31 @@ export async function POST(req: NextRequest) {
     }
 
     let subtotal = 0;
-    const orderItemData = (items as CartItemInput[]).map(i => {
-      const v = variants.find(x => x.id === i.variantId);
-      if (!v) throw new Error('Variant missing');
-      if (v.stock < i.quantity) throw new Error(`Insufficient stock for ${v.product.name} ${v.label}`);
-      const line = v.priceKsh * i.quantity;
+    const orderItemData: {
+      productId: string; variantId: string; productName: string; variantLabel: string;
+      unitPrice: number; quantity: number; lineTotal: number;
+    }[] = [];
+    for (const [variantId, quantity] of requested) {
+      const v = variants.find(x => x.id === variantId);
+      if (!v) return NextResponse.json({ error: 'Some items are unavailable' }, { status: 400 });
+      if (v.priceKsh <= 0) {
+        return NextResponse.json({ error: `${v.product.name} (${v.label}) has no price set yet — set a price before selling it` }, { status: 400 });
+      }
+      if (v.stock < quantity) {
+        return NextResponse.json({ error: `Insufficient stock for ${v.product.name} ${v.label}` }, { status: 400 });
+      }
+      const line = v.priceKsh * quantity;
       subtotal += line;
-      return {
+      orderItemData.push({
         productId: v.productId,
         variantId: v.id,
         productName: v.product.name,
         variantLabel: v.label,
         unitPrice: v.priceKsh,
-        quantity: i.quantity,
+        quantity,
         lineTotal: line
-      };
-    });
+      });
+    }
 
     const total = subtotal;
     if (paymentMethod === 'cash' && (typeof cashReceived !== 'number' || cashReceived < total)) {
@@ -142,10 +166,10 @@ export async function POST(req: NextRequest) {
         },
         include: { items: true }
       });
-      for (const i of items as CartItemInput[]) {
+      for (const [variantId, quantity] of requested) {
         await tx.productVariant.update({
-          where: { id: i.variantId },
-          data: { stock: { decrement: i.quantity } }
+          where: { id: variantId },
+          data: { stock: { decrement: quantity } }
         });
       }
       return created;

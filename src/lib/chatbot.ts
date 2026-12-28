@@ -297,8 +297,12 @@ async function replyFor(intent: string, data: any, ctx: BotContext, bestFaq: { f
       return { text: buildCatalog(ctx), intent };
     case 'bulk':
       return { text: 'Yes! We supply cooperatives, restaurants, hotels, and resellers with bulk orders — fish, fingerlings, and feed. Pricing is volume-based. Message us on WhatsApp with what you need and quantities, and our team will send a quote.', intent };
-    case 'minimum_order':
-      return { text: 'There\'s no strict minimum for retail orders — our smallest sizes start from KSh 900. For wholesale/bulk, ask about our cooperative pricing.', intent };
+    case 'minimum_order': {
+      // Read the cheapest live, priced variant so this never goes stale when prices change.
+      const prices = ctx.products.flatMap(p => p.variants.filter(v => v.priceKsh > 0).map(v => v.priceKsh));
+      const from = prices.length ? ` from KSh ${Math.min(...prices).toLocaleString('en-KE')}` : '';
+      return { text: `There's no strict minimum for retail orders — our smallest packs start${from}. For wholesale/bulk, ask about our cooperative pricing.`, intent };
+    }
     case 'refund':
       return { text: 'If something\'s wrong with your order (wrong item, quality issue), contact us within 24 hours via WhatsApp with your order number and we\'ll make it right — replacement or refund.', intent };
     case 'guarantee':

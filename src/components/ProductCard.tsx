@@ -49,6 +49,7 @@ export default function ProductCard({ product, index = 0 }: { product: Product; 
   function handleAdd() {
     if (!variant) return;
     if (variant.stock <= 0) { toast.error('Out of stock'); return; }
+    if (variant.priceKsh <= 0) { toast.error('This item is not available for online purchase yet'); return; }
     add({
       productId: product.id,
       variantId: variant.id,
@@ -141,7 +142,7 @@ export default function ProductCard({ product, index = 0 }: { product: Product; 
         ) : variant && (
           <div className="space-y-2">
             <div className="flex items-baseline justify-between">
-              <span className="font-display text-2xl font-bold gradient-text">{fmtKsh(variant.priceKsh)}</span>
+              <span className="font-display text-2xl font-bold gradient-text">{variant.priceKsh > 0 ? fmtKsh(variant.priceKsh) : 'Price on request'}</span>
               <span className="text-xs text-muted">{variant.weight}</span>
             </div>
             {variant.perItem && <p className="text-[11px] text-muted">{variant.perItem}</p>}
@@ -153,9 +154,9 @@ export default function ProductCard({ product, index = 0 }: { product: Product; 
             <MessageCircle className="w-4 h-4" /> Request a Quote
           </a>
         ) : (
-          <button onClick={handleAdd} disabled={!variant || variant.stock <= 0} className="btn-primary w-full !py-2.5 text-sm">
+          <button onClick={handleAdd} disabled={!variant || variant.stock <= 0 || variant.priceKsh <= 0} className="btn-primary w-full !py-2.5 text-sm">
             <Plus className="w-4 h-4" />
-            {variant && variant.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}
+            {variant && variant.stock <= 0 ? 'Out of Stock' : variant && variant.priceKsh <= 0 ? 'Not Available Online' : 'Add to Cart'}
           </button>
         )}
       </div>

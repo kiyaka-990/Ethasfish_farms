@@ -5,7 +5,24 @@ import toast from 'react-hot-toast';
 import MediaPicker from '@/components/admin/MediaPicker';
 
 const emptyProduct = { name: '', slug: '', type2: 'whole', description: '', badge: '', imageUrl: '', videoUrl: '' };
-const emptyVariant = { label: '', weight: '', perItem: '', priceKsh: 0, stock: 0 };
+const emptyVariant = { label: '', pieces: 1, weight: '', perItem: '', priceKsh: 0, stock: 0 };
+
+// Mirrors the server-side validation in /api/admin/products so staff get
+// immediate feedback instead of a silently broken catalog entry.
+function validateVariantDraft(productType: string, v: any): string | null {
+  if (!String(v.label || '').trim()) return 'Label is required';
+  if (!String(v.weight || '').trim()) return 'Weight / quantity note is required';
+  if (!Number.isInteger(Number(v.pieces)) || Number(v.pieces) < 1) return 'Pieces must be a whole number of at least 1';
+  const price = Number(v.priceKsh);
+  if (!Number.isInteger(price)) return 'Price must be a whole number of KSh';
+  if (productType === 'consultancy' ? price < 0 : price < 1) {
+    return productType === 'consultancy'
+      ? 'Price cannot be negative'
+      : 'Price must be at least KSh 1 — unpriced products cannot be sold';
+  }
+  if (!Number.isInteger(Number(v.stock)) || Number(v.stock) < 0) return 'Stock must be a whole number of 0 or more';
+  return null;
+}
 
 export default function AdminProductsPage() {
   const [products, setProducts] = useState<any[]>([]);
@@ -57,16 +74,26 @@ export default function AdminProductsPage() {
     else toast.error('Failed to create — slug may already exist');
   }
 
-  async function saveVariant(v: any) {
+  async function saveVariant(p: any, v: any) {
+    const validationError = validateVariantDraft(p.type, v);
+    if (validationError) { toast.error(validationError); return; }
     setSavingId(v.id);
     const res = await fetch('/api/admin/products', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'updateVariant', variantId: v.id, label: v.label, weight: v.weight, perItem: v.perItem, priceKsh: v.priceKsh, stock: v.stock, active: v.active })
+      body: JSON.stringify({
+        type: 'updateVariant', variantId: v.id, label: v.label, pieces: v.pieces, weight: v.weight,
+        perItem: v.perItem, priceKsh: v.priceKsh, stock: v.stock, active: v.active
+      })
     });
     setSavingId(null);
-    if (res.ok) toast.success('Saved · chatbot updated');
-    else toast.error('Save failed');
+    if (res.ok) {
+      toast.success('Saved · chatbot updated');
+      load();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      toast.error(data.error || 'Save failed');
+    }
   }
 
   async function deleteVariant(id: string) {
@@ -76,16 +103,20 @@ export default function AdminProductsPage() {
     else toast.error('Failed to delete');
   }
 
-  async function addVariant(productId: string) {
-    const draft = newVariant[productId] || emptyVariant;
-    if (!draft.label || !draft.weight) return toast.error('Label and weight required');
+  async function addVariant(p: any) {
+    const draft = newVariant[p.id] || emptyVariant;
+    const validationError = validateVariantDraft(p.type, draft);
+    if (validationError) return toast.error(validationError);
     const res = await fetch('/api/admin/products', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'createVariant', productId, ...draft })
+      body: JSON.stringify({ type: 'createVariant', productId: p.id, ...draft })
     });
-    if (res.ok) { toast.success('Size added'); setNewVariant(nv => ({ ...nv, [productId]: emptyVariant })); load(); }
-    else toast.error('Failed to add size');
+    if (res.ok) { toast.success('Size added'); setNewVariant(nv => ({ ...nv, [p.id]: emptyVariant })); load(); }
+    else {
+      const data = await res.json().catch(() => ({}));
+      toast.error(data.error || 'Failed to add size');
+    }
   }
 
   function update(productId: string, variantId: string, key: string, value: any) {
@@ -190,30 +221,40 @@ export default function AdminProductsPage() {
                       <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Label</label>
                       <input className="input-glass !py-2 text-sm" value={v.label} onChange={e => update(p.id, v.id, 'label', e.target.value)} />
                     </div>
+                    <div className="sm:col-span-1">
+                      <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Pieces</label>
+                      <input type="number" min={1} className="input-glass !py-2 text-sm" value={v.pieces} onChange={e => update(p.id, v.id, 'pieces', parseInt(e.target.value, 10) || 0)} />
+                    </div>
                     <div className="sm:col-span-2">
                       <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Weight</label>
                       <input className="input-glass !py-2 text-sm" value={v.weight} onChange={e => update(p.id, v.id, 'weight', e.target.value)} />
                     </div>
-                    <div className="sm:col-span-3">
+                    <div className="sm:col-span-2">
                       <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Per item note</label>
                       <input className="input-glass !py-2 text-sm" value={v.perItem || ''} onChange={e => update(p.id, v.id, 'perItem', e.target.value)} />
                     </div>
                     <div className="sm:col-span-2">
                       <label className="text-[10px] uppercase tracking-wider text-[var(--accent)] mb-1 block">Price (KSh)</label>
-                      <input type="number" className="input-glass !py-2 text-sm font-semibold" value={v.priceKsh} onChange={e => update(p.id, v.id, 'priceKsh', parseInt(e.target.value, 10) || 0)} />
+                      <input type="number" min={0} className="input-glass !py-2 text-sm font-semibold" value={v.priceKsh} onChange={e => update(p.id, v.id, 'priceKsh', parseInt(e.target.value, 10) || 0)} />
                     </div>
                     <div className="sm:col-span-1">
                       <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Stock</label>
-                      <input type="number" className="input-glass !py-2 text-sm" value={v.stock} onChange={e => update(p.id, v.id, 'stock', parseInt(e.target.value, 10) || 0)} />
+                      <input type="number" min={0} className="input-glass !py-2 text-sm" value={v.stock} onChange={e => update(p.id, v.id, 'stock', parseInt(e.target.value, 10) || 0)} />
                     </div>
-                    <div className="sm:col-span-2 flex gap-1">
-                      <button onClick={() => saveVariant(v)} disabled={savingId === v.id} className="btn-primary !py-2 !px-3 text-xs flex-1">
-                        {savingId === v.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                        Save
-                      </button>
-                      <button onClick={() => deleteVariant(v.id)} className="p-2 rounded-xl text-red-500/60 hover:text-red-600 hover:bg-red-500/10 transition">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-muted">
+                        <input type="checkbox" checked={v.active !== false} onChange={e => update(p.id, v.id, 'active', e.target.checked)} />
+                        {v.active === false ? 'Hidden from shop' : 'Visible'}
+                      </label>
+                      <div className="flex gap-1">
+                        <button onClick={() => saveVariant(p, v)} disabled={savingId === v.id} className="btn-primary !py-2 !px-3 text-xs flex-1">
+                          {savingId === v.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                          Save
+                        </button>
+                        <button onClick={() => deleteVariant(v.id)} className="p-2 rounded-xl text-red-500/60 hover:text-red-600 hover:bg-red-500/10 transition">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -222,20 +263,23 @@ export default function AdminProductsPage() {
                   <div className="sm:col-span-2">
                     <input className="input-glass !py-2 text-sm" placeholder="Label" value={newVariant[p.id]?.label || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), label: e.target.value } }))} />
                   </div>
+                  <div className="sm:col-span-1">
+                    <input type="number" min={1} className="input-glass !py-2 text-sm" placeholder="Pieces" value={newVariant[p.id]?.pieces || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), pieces: parseInt(e.target.value, 10) || 0 } }))} />
+                  </div>
                   <div className="sm:col-span-2">
                     <input className="input-glass !py-2 text-sm" placeholder="Weight" value={newVariant[p.id]?.weight || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), weight: e.target.value } }))} />
                   </div>
-                  <div className="sm:col-span-3">
+                  <div className="sm:col-span-2">
                     <input className="input-glass !py-2 text-sm" placeholder="Per item note" value={newVariant[p.id]?.perItem || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), perItem: e.target.value } }))} />
                   </div>
                   <div className="sm:col-span-2">
-                    <input type="number" className="input-glass !py-2 text-sm" placeholder="Price" value={newVariant[p.id]?.priceKsh || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), priceKsh: parseInt(e.target.value, 10) || 0 } }))} />
+                    <input type="number" min={0} className="input-glass !py-2 text-sm" placeholder="Price" value={newVariant[p.id]?.priceKsh || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), priceKsh: parseInt(e.target.value, 10) || 0 } }))} />
                   </div>
                   <div className="sm:col-span-1">
-                    <input type="number" className="input-glass !py-2 text-sm" placeholder="Stock" value={newVariant[p.id]?.stock || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), stock: parseInt(e.target.value, 10) || 0 } }))} />
+                    <input type="number" min={0} className="input-glass !py-2 text-sm" placeholder="Stock" value={newVariant[p.id]?.stock || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), stock: parseInt(e.target.value, 10) || 0 } }))} />
                   </div>
                   <div className="sm:col-span-2">
-                    <button onClick={() => addVariant(p.id)} className="btn-glass !py-2 text-xs w-full">
+                    <button onClick={() => addVariant(p)} className="btn-glass !py-2 text-xs w-full">
                       <Plus className="w-3.5 h-3.5" /> Add Size
                     </button>
                   </div>

@@ -29,9 +29,7 @@ async function main() {
       badge: 'Best Seller',
       sortOrder: 1,
       variants: [
-        { label: 'Small',  pieces: 4,  weight: '2kg', perItem: '~450g per fish', priceKsh: 1200, stock: 50, sortOrder: 1 },
-        { label: 'Medium', pieces: 8,  weight: '4kg', perItem: '~450g per fish', priceKsh: 2200, stock: 40, sortOrder: 2 },
-        { label: 'Large',  pieces: 12, weight: '6kg', perItem: '~450g per fish', priceKsh: 3200, stock: 25, sortOrder: 3 }
+        { label: '1kg', pieces: 1, weight: '1kg', perItem: '~380g per fish (about 2–3 fish per kg)', priceKsh: 380, stock: 50, sortOrder: 1 }
       ]
     },
     {
@@ -43,9 +41,7 @@ async function main() {
       badge: 'Premium',
       sortOrder: 2,
       variants: [
-        { label: 'Small',  pieces: 4,  weight: '600g',  perItem: '~150g per fillet', priceKsh: 900,  stock: 60, sortOrder: 1 },
-        { label: 'Medium', pieces: 8,  weight: '1.2kg', perItem: '~150g per fillet', priceKsh: 1700, stock: 45, sortOrder: 2 },
-        { label: 'Large',  pieces: 12, weight: '1.8kg', perItem: '~150g per fillet', priceKsh: 2400, stock: 30, sortOrder: 3 }
+        { label: '1kg', pieces: 1, weight: '1kg', perItem: '~150g per fillet (about 6–7 fillets per kg)', priceKsh: 1500, stock: 60, sortOrder: 1 }
       ]
     },
     {
@@ -71,10 +67,10 @@ async function main() {
       badge: 'Aquaculture',
       sortOrder: 4,
       variants: [
-        { label: 'Starter 25kg',  pieces: 1, weight: '25kg', perItem: 'Fry & fingerling stage', priceKsh: 2800, stock: 200, sortOrder: 1 },
-        { label: 'Grower 25kg',   pieces: 1, weight: '25kg', perItem: 'Juvenile stage',          priceKsh: 2600, stock: 200, sortOrder: 2 },
-        { label: 'Finisher 25kg', pieces: 1, weight: '25kg', perItem: 'Pre-harvest stage',        priceKsh: 2500, stock: 200, sortOrder: 3 },
-        { label: 'Bulk 50kg',     pieces: 1, weight: '50kg', perItem: 'Any stage, bulk rate',      priceKsh: 4800, stock: 100, sortOrder: 4 }
+        { label: 'Starter 25kg',  pieces: 1, weight: '25kg', perItem: 'Fry & fingerling stage', priceKsh: 6000, stock: 200, sortOrder: 1 },
+        { label: 'Grower 25kg',   pieces: 1, weight: '25kg', perItem: 'Juvenile stage',          priceKsh: 5000, stock: 200, sortOrder: 2 },
+        { label: 'Finisher 25kg', pieces: 1, weight: '25kg', perItem: 'Pre-harvest stage',        priceKsh: 4500, stock: 200, sortOrder: 3 },
+        { label: 'Bulk 50kg',     pieces: 1, weight: '50kg', perItem: 'Any stage, bulk rate',      priceKsh: 12000, stock: 100, sortOrder: 4 }
       ]
     },
     {
@@ -117,7 +113,7 @@ async function main() {
     { question: 'How are your fish raised?', answer: 'Our Nile Tilapia are stocked at 3–5cm fingerlings and reared for 7–10 months. Stocking density is 4–6.67 fish per m². We feed them 25% crude protein in greened water — they grow to 100g in 3 months.', keywords: 'raise,raised,grow,grown,farm,farming,cage,pond,how,rear,reared,feed', category: 'farming' },
     { question: 'Are your fish hormone-free?', answer: 'Yes — 100% hormone-free and chemical-free. Plus, we use zero plastic in our processing and packaging.', keywords: 'hormone,chemical,natural,organic,clean,safe,healthy,plastic,packaging', category: 'quality' },
     { question: 'What are the nutrition benefits?', answer: 'Tilapia is rich in selenium, potassium, phosphorus, and vitamin B12. It is an excellent source of lean protein — only 96 calories and 26g protein per 100g.', keywords: 'nutrition,nutritional,health,healthy,protein,vitamin,selenium,calories,benefit', category: 'nutrition' },
-    { question: 'What sizes are available?', answer: 'Whole fish: Small (2kg / 4 pieces), Medium (4kg / 8 pieces), Large (6kg / 12 pieces). Fillets: Small (600g), Medium (1.2kg), Large (1.8kg).', keywords: 'size,sizes,small,medium,large,kg,weight,how big,how much weight', category: 'products' },
+    { question: 'What sizes are available?', answer: 'Whole Tilapia is sold by the kilogram: 1kg (about 2–3 fish, ~380g each). Filleted Tilapia is also sold by the kilogram: 1kg (about 6–7 fillets, ~150g each). Fingerlings come in batches of 100, 500, and 1,000; feeds in 25kg Starter/Grower/Finisher bags and 50kg bulk bags. Ask for today\'s prices or check the shop.', keywords: 'size,sizes,small,medium,large,kg,weight,how big,how much weight', category: 'products' },
     { question: 'Do you sell fingerlings to other farmers?', answer: 'Yes! We have a dedicated Nile Tilapia fingerling production programme. Available in batches of 100, 500, and 1,000 fingerlings — 3–5cm size, certified disease-free.', keywords: 'fingerling,fingerlings,stock,stocking,hatchery,aquaculture,farmer,wholesale', category: 'fingerlings' },
     { question: 'What are your hours?', answer: 'We are open Monday to Saturday, 7:00am to 6:00pm. Closed on Sundays.', keywords: 'hours,open,closed,time,when,schedule', category: 'general' },
     { question: 'Can I track my order?', answer: 'Yes! After placing your order you will receive an order number. Visit the Track Order page and enter your order number to see the status.', keywords: 'track,tracking,status,where is my order,follow', category: 'ordering' },

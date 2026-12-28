@@ -7,6 +7,8 @@ export const dynamic = 'force-dynamic';
 
 interface CartItemInput { variantId: string; quantity: number; }
 
+const MAX_QTY_PER_LINE = 1000;
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -18,14 +20,33 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Cart is empty' }, { status: 400 });
     }
 
+    // Validate cart lines before touching the DB: quantities must be positive
+    // whole numbers (a negative/NaN quantity would corrupt totals and stock).
+    const requested = new Map<string, number>();
+    for (const item of items as CartItemInput[]) {
+      const variantId = item?.variantId;
+      const quantity = item?.quantity;
+      if (typeof variantId !== 'string' || !variantId) {
+        return NextResponse.json({ error: 'Invalid cart item' }, { status: 400 });
+      }
+      if (!Number.isInteger(quantity) || quantity < 1) {
+        return NextResponse.json({ error: 'Quantity must be a positive whole number' }, { status: 400 });
+      }
+      const combined = (requested.get(variantId) || 0) + quantity;
+      if (combined > MAX_QTY_PER_LINE) {
+        return NextResponse.json({ error: `Maximum ${MAX_QTY_PER_LINE} units per item` }, { status: 400 });
+      }
+      requested.set(variantId, combined);
+    }
+
     let normalPhone: string;
     try { normalPhone = normalizeKenyanPhone(customerPhone); }
     catch { return NextResponse.json({ error: 'Invalid Kenyan phone number' }, { status: 400 }); }
 
     // Load variants and validate
-    const variantIds = items.map((i: CartItemInput) => i.variantId);
+    const variantIds = [...requested.keys()];
     const variants = await prisma.productVariant.findMany({
-      where: { id: { in: variantIds }, active: true },
+      where: { id: { in: variantIds }, active: true, product: { active: true } },
       include: { product: true }
     });
     if (variants.length !== variantIds.length) {
@@ -33,22 +54,32 @@ export async function POST(req: NextRequest) {
     }
 
     let subtotal = 0;
-    const orderItemData = items.map((i: CartItemInput) => {
-      const v = variants.find(x => x.id === i.variantId);
-      if (!v) throw new Error('Variant missing');
-      if (v.stock < i.quantity) throw new Error(`Insufficient stock for ${v.product.name} ${v.label}`);
-      const line = v.priceKsh * i.quantity;
+    const orderItemData: {
+      productId: string; variantId: string; productName: string; variantLabel: string;
+      unitPrice: number; quantity: number; lineTotal: number;
+    }[] = [];
+    for (const [variantId, quantity] of requested) {
+      const v = variants.find(x => x.id === variantId);
+      if (!v) return NextResponse.json({ error: 'Some items are unavailable' }, { status: 400 });
+      // Quote-only / unpriced variants must never be sold as free items online.
+      if (v.priceKsh <= 0) {
+        return NextResponse.json({ error: `${v.product.name} (${v.label}) is not available for online purchase yet` }, { status: 400 });
+      }
+      if (v.stock < quantity) {
+        return NextResponse.json({ error: `Insufficient stock for ${v.product.name} ${v.label}` }, { status: 400 });
+      }
+      const line = v.priceKsh * quantity;
       subtotal += line;
-      return {
+      orderItemData.push({
         productId: v.productId,
         variantId: v.id,
         productName: v.product.name,
         variantLabel: v.label,
         unitPrice: v.priceKsh,
-        quantity: i.quantity,
+        quantity,
         lineTotal: line
-      };
-    });
+      });
+    }
 
     const deliveryFee = 200;
     const total = subtotal + deliveryFee;
@@ -75,10 +106,10 @@ export async function POST(req: NextRequest) {
         include: { items: true }
       });
       // Decrement stock
-      for (const i of items as CartItemInput[]) {
+      for (const [variantId, quantity] of requested) {
         await tx.productVariant.update({
-          where: { id: i.variantId },
-          data: { stock: { decrement: i.quantity } }
+          where: { id: variantId },
+          data: { stock: { decrement: quantity } }
         });
       }
       return created;

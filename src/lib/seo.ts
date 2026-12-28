@@ -338,9 +338,7 @@ const FALLBACK_CATALOG_PRODUCTS: CatalogProduct[] = [
     description:
       'Gutted and scaled fresh Nile Tilapia from Lake Victoria offshore cages in Kisumu. Hormone-free, chemical-free, and zero-plastic packed.',
     variants: [
-      { label: 'Small (2kg)', priceKsh: 1200, stock: 50 },
-      { label: 'Medium (4kg)', priceKsh: 2200, stock: 40 },
-      { label: 'Large (6kg)', priceKsh: 3200, stock: 25 }
+      { label: '1kg', priceKsh: 380, stock: 50 }
     ]
   },
   {
@@ -350,9 +348,7 @@ const FALLBACK_CATALOG_PRODUCTS: CatalogProduct[] = [
     description:
       'Boneless, cleaned Nile Tilapia fillets (~150g per fillet) ready for pan, grill, or oven.',
     variants: [
-      { label: 'Small (600g)', priceKsh: 900, stock: 60 },
-      { label: 'Medium (1.2kg)', priceKsh: 1700, stock: 45 },
-      { label: 'Large (1.8kg)', priceKsh: 2400, stock: 30 }
+      { label: '1kg', priceKsh: 1500, stock: 60 }
     ]
   },
   {
@@ -374,10 +370,10 @@ const FALLBACK_CATALOG_PRODUCTS: CatalogProduct[] = [
     description:
       'Floating starter, grower, and finisher fish feed pellets formulated for Nile Tilapia and suitable for freshwater aquaculture in Kenya.',
     variants: [
-      { label: 'Starter 25kg', priceKsh: 2800, stock: 200 },
-      { label: 'Grower 25kg', priceKsh: 2600, stock: 200 },
-      { label: 'Finisher 25kg', priceKsh: 2500, stock: 200 },
-      { label: 'Bulk 50kg', priceKsh: 4800, stock: 100 }
+      { label: 'Starter 25kg', priceKsh: 6000, stock: 200 },
+      { label: 'Grower 25kg', priceKsh: 5000, stock: 200 },
+      { label: 'Finisher 25kg', priceKsh: 4500, stock: 200 },
+      { label: 'Bulk 50kg', priceKsh: 12000, stock: 100 }
     ]
   }
 ];
@@ -530,8 +526,8 @@ export function buildServicesSchema() {
         offers: {
           '@type': 'AggregateOffer',
           priceCurrency: 'KES',
-          lowPrice: 2500,
-          highPrice: 4800,
+          lowPrice: 4500,
+          highPrice: 12000,
           url: `${CANONICAL_ORIGIN}/shop?type=feed`
         }
       },
@@ -609,7 +605,7 @@ export const SHOP_FAQS: FaqItem[] = [
   {
     question: 'What sizes and prices of fresh tilapia are available to order?',
     answer:
-      'Whole gutted and scaled Nile tilapia comes in Small (2kg / 4 pieces at KSh 1,200), Medium (4kg / 8 pieces at KSh 2,200), and Large (6kg / 12 pieces at KSh 3,200). Boneless Filleted Tilapia (~150g per fillet) comes in Small (600g at KSh 900), Medium (1.2kg at KSh 1,700), and Large (1.8kg at KSh 2,400).'
+      'Fresh tilapia is sold by the kilogram: Whole gutted and scaled Nile tilapia is KSh 380 per kg (~380g per fish, about 2–3 fish per kg), and Boneless Filleted Tilapia (~150g per fillet, about 6–7 fillets per kg) is KSh 1,500 per kg. Certified 3–5cm fingerlings are KSh 2,000 for 100, KSh 8,500 for 500, and KSh 15,000 for 1,000; floating feeds are KSh 6,000 (Starter 25kg), KSh 5,000 (Grower 25kg), KSh 4,500 (Finisher 25kg), and KSh 12,000 (Bulk 50kg).'
   },
   {
     question: 'Can I order fish fingerlings and floating fish feeds in the same shop?',
