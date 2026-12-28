@@ -1,22 +1,54 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireStaff, identityErrorStatus, Unauthorized, Forbidden } from '@/lib/identity';
+import { requireStaff, requireAdmin, identityErrorStatus, Unauthorized, Forbidden } from '@/lib/identity';
 import { logActivity } from '@/lib/audit';
 import { generateOrderNumber, fmtKsh, normalizeKenyanPhone } from '@/lib/utils';
 import { buildReceiptText } from '@/lib/receipt';
 import { getTaxSettings, vatPortion } from '@/lib/settings';
+import {
+  getPosCatalog,
+  resolvePosLocation,
+  effectivePosPrice,
+  savePosPrices,
+  type PosCatalog
+} from '@/lib/pos';
 
 export const dynamic = 'force-dynamic';
 
 interface CartItemInput { variantId: string; quantity: number; }
 
-// Staff-level (not admin-only) read of just the VAT rate, so the POS cart
-// can show a live breakdown - editing it stays admin-only via /api/admin/settings.
-export async function GET() {
+// Staff-level read: the till catalog priced for the selected selling point
+// (farm gate or an outlet), plus the VAT rate, the list of selling points
+// and the staff role (so admins see the price editor).
+export async function GET(req: NextRequest) {
   try {
-    await requireStaff();
+    const staff = await requireStaff();
+    const locationKey = req.nextUrl.searchParams.get('location') || undefined;
+    let catalog: PosCatalog;
+    try {
+      catalog = await getPosCatalog(locationKey);
+    } catch (e: any) {
+      return NextResponse.json({ error: e.message || 'Selling point not found' }, { status: 400 });
+    }
     const { vatRate } = await getTaxSettings();
-    return NextResponse.json({ vatRate });
+    return NextResponse.json({ ...catalog, vatRate, role: staff.role });
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
+  }
+}
+
+// Admin-only: set the prices charged at a selling point (farm or outlet).
+export async function PATCH(req: NextRequest) {
+  try {
+    const staff = await requireAdmin();
+    const body = await req.json();
+    const result = await savePosPrices(
+      body?.locationKey ?? body?.location,
+      body?.prices,
+      { type: 'staff', id: staff.clerkUserId, name: staff.name }
+    );
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    return NextResponse.json({ ok: true, count: result.count, locationKey: result.location.key });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
   }
@@ -28,11 +60,14 @@ export async function GET() {
 // the order is created already paid, and there's no delivery fee.
 // Exception: `credit` (buy now, pay later) hands the goods over now but
 // records the order as unpaid with a due date, for staff to collect later.
+//
+// Prices are resolved server-side for the selected selling point, so the
+// till can never charge a client-tampered price.
 export async function POST(req: NextRequest) {
   try {
     const staff = await requireStaff();
     const body = await req.json();
-    const { items, paymentMethod, cashReceived, mpesaRef, customerName, customerPhone, dueDate } = body;
+    const { items, paymentMethod, cashReceived, mpesaRef, customerName, customerPhone, dueDate, locationKey, location } = body;
 
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ error: 'Cart is empty' }, { status: 400 });
@@ -43,6 +78,12 @@ export async function POST(req: NextRequest) {
     if (paymentMethod === 'mpesa' && !mpesaRef?.trim()) {
       return NextResponse.json({ error: 'M-Pesa reference is required' }, { status: 400 });
     }
+
+    const resolvedLocation = await resolvePosLocation(locationKey ?? location);
+    if (!resolvedLocation) {
+      return NextResponse.json({ error: 'Pick the selling point (farm or an active outlet) before charging.' }, { status: 400 });
+    }
+    const salesPoint = resolvedLocation.location;
 
     // Credit sales must be attributable to a real person with a deadline,
     // otherwise there's no way to chase the money later.
@@ -84,13 +125,19 @@ export async function POST(req: NextRequest) {
     }
 
     const variantIds = [...requested.keys()];
-    const variants = await prisma.productVariant.findMany({
-      where: { id: { in: variantIds }, active: true },
-      include: { product: true }
-    });
+    const [variants, overrides] = await Promise.all([
+      prisma.productVariant.findMany({
+        where: { id: { in: variantIds }, active: true },
+        include: { product: true }
+      }),
+      prisma.posPrice.findMany({
+        where: { locationKey: salesPoint.key, variantId: { in: variantIds } }
+      })
+    ]);
     if (variants.length !== variantIds.length) {
       return NextResponse.json({ error: 'Some items are unavailable' }, { status: 400 });
     }
+    const overrideMap = new Map(overrides.map((o) => [o.variantId, o.priceKsh]));
 
     let subtotal = 0;
     const orderItemData: {
@@ -100,20 +147,29 @@ export async function POST(req: NextRequest) {
     for (const [variantId, quantity] of requested) {
       const v = variants.find(x => x.id === variantId);
       if (!v) return NextResponse.json({ error: 'Some items are unavailable' }, { status: 400 });
-      if (v.priceKsh <= 0) {
+      if (!v.product.active) {
+        return NextResponse.json({ error: `${v.product.name} is not available for sale` }, { status: 400 });
+      }
+      const unitPrice = effectivePosPrice(
+        salesPoint.kind,
+        v.product.type,
+        v.priceKsh,
+        overrideMap.get(v.id) ?? null
+      );
+      if (unitPrice <= 0) {
         return NextResponse.json({ error: `${v.product.name} (${v.label}) has no price set yet — set a price before selling it` }, { status: 400 });
       }
       if (v.stock < quantity) {
         return NextResponse.json({ error: `Insufficient stock for ${v.product.name} ${v.label}` }, { status: 400 });
       }
-      const line = v.priceKsh * quantity;
+      const line = unitPrice * quantity;
       subtotal += line;
       orderItemData.push({
         productId: v.productId,
         variantId: v.id,
         productName: v.product.name,
         variantLabel: v.label,
-        unitPrice: v.priceKsh,
+        unitPrice,
         quantity,
         lineTotal: line
       });
@@ -138,13 +194,15 @@ export async function POST(req: NextRequest) {
           orderNumber: generateOrderNumber(),
           customerName: customerName?.trim() || 'Walk-in Customer',
           customerPhone: normalPhone || '',
-          deliveryAddress: 'In-store pickup (POS)',
+          deliveryAddress: `In-store pickup (POS - ${salesPoint.name})`,
           subtotal,
           deliveryFee: 0,
           total,
           vatRate,
           vatAmount,
           channel: 'pos',
+          salesPoint: salesPoint.key,
+          salesPointName: salesPoint.name,
           status: paymentMethod === 'credit' ? 'pending' : 'paid',
           paymentStatus: paymentMethod === 'credit' ? 'unpaid' : 'paid',
           paymentMethod,
@@ -183,8 +241,8 @@ export async function POST(req: NextRequest) {
       entityType: 'Order',
       entityId: order.id,
       summary: paymentMethod === 'credit'
-        ? `POS credit sale ${order.orderNumber} - ${fmtKsh(total)} on credit, due ${dueDateObj!.toLocaleDateString('en-GB')} by ${staff.name}`
-        : `POS sale ${order.orderNumber} - ${fmtKsh(total)} (${paymentMethod}) by ${staff.name}`
+        ? `POS credit sale ${order.orderNumber} at ${salesPoint.name} - ${fmtKsh(total)} on credit, due ${dueDateObj!.toLocaleDateString('en-GB')} by ${staff.name}`
+        : `POS sale ${order.orderNumber} at ${salesPoint.name} - ${fmtKsh(total)} (${paymentMethod}) by ${staff.name}`
     });
 
     const receiptText = buildReceiptText({
@@ -193,6 +251,7 @@ export async function POST(req: NextRequest) {
       orderNumber: order.orderNumber,
       status: paymentMethod === 'credit' ? 'credit' : 'paid',
       dueDate: dueDateObj,
+      salesPointName: salesPoint.name,
       items: order.items.map(i => ({
         productName: i.productName,
         variantLabel: i.variantLabel,

@@ -1,27 +1,75 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff, identityErrorStatus } from '@/lib/identity';
-import { recordHarvest } from '@/lib/stock';
+import { requireAdmin, requireStaff, identityErrorStatus } from '@/lib/identity';
+import { recordHarvest, listHarvests, updateHarvest, deleteHarvest, type StockActor } from '@/lib/stock';
 
 export const dynamic = 'force-dynamic';
 
-// Record a harvest: fish counted in pieces AND weighed in kg, from a
-// numbered cage, a numbered pond, or the hatchery.
+function actorOf(staff: { clerkUserId: string; name: string }): StockActor {
+  return { type: 'staff', id: staff.clerkUserId, name: staff.name };
+}
+
+// List recent harvests with their size breakdown (staff).
+export async function GET(req: NextRequest) {
+  try {
+    await requireStaff();
+    const limit = Number(req.nextUrl.searchParams.get('limit') || 100);
+    const harvests = await listHarvests(Number.isFinite(limit) ? limit : 100);
+    return NextResponse.json({ harvests });
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
+  }
+}
+
+// Record a harvest from a unit: sizes 4/5/6 (pieces + kg or pcs/kg),
+// stock date, expected harvest date, actual harvest date + time.
 export async function POST(req: NextRequest) {
   try {
     const staff = await requireStaff();
     const body = await req.json();
     const result = await recordHarvest(
       {
+        unitId: body.unitId,
         sourceType: body.sourceType,
         sourceNumber: body.sourceNumber,
-        pieces: body.pieces,
-        weightKg: body.weightKg,
+        stockDate: body.stockDate,
+        expectedHarvestDate: body.expectedHarvestDate,
+        harvestDate: body.harvestDate,
+        sizes: body.sizes,
         note: body.note
       },
-      { type: 'staff', id: staff.clerkUserId, name: staff.name }
+      actorOf(staff)
     );
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    return NextResponse.json({ harvest: result.record }, { status: 201 });
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
+  }
+}
+
+// Correct a harvest record (admin only - edits shift farm stock balances).
+export async function PATCH(req: NextRequest) {
+  try {
+    const staff = await requireAdmin();
+    const body = await req.json();
+    const result = await updateHarvest(body?.id, body || {}, actorOf(staff));
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
     return NextResponse.json({ harvest: result.record });
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const staff = await requireAdmin();
+    let id = req.nextUrl.searchParams.get('id') || '';
+    if (!id) {
+      const body = await req.json().catch(() => null);
+      id = body?.id || '';
+    }
+    const result = await deleteHarvest(id, actorOf(staff));
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    return NextResponse.json({ deleted: result.record });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
   }

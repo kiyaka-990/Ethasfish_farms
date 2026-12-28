@@ -4,7 +4,7 @@ import { Sparkles, X, Send, Loader2 } from 'lucide-react';
 
 interface Msg { role: 'user' | 'bot'; content: string; }
 
-const suggestions = ["What's left of medium tilapia?", 'Any low stock items?', "Today's sales so far"];
+const suggestions = ["What's left of whole tilapia?", 'Any low stock items?', "Today's sales so far"];
 
 // A cashier-facing shortcut into the same read-only admin agent used on
 // /admin/assistant, surfaced right on the till screen so staff don't have

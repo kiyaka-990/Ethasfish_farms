@@ -13,6 +13,7 @@ interface ReceiptPayload {
   deliveryFee: number;
   total: number;
   mpesaRef?: string | null;
+  salesPointName?: string | null;
   servedAt?: string;
   vatRate?: number;
   vatAmount?: number;
@@ -38,7 +39,8 @@ export function buildReceiptText(p: ReceiptPayload): string {
     `Time :: ${time}`,
     `Status :: ${p.status === 'paid' ? '*PAID*' : p.status === 'credit' ? '*PAY LATER (CREDIT)*' : p.status.toUpperCase()}`,
     p.status === 'credit' && p.dueDate ? `Pay by :: ${new Date(p.dueDate).toLocaleDateString('en-GB')}` : null,
-    p.servedAt ? `Served at :: ${p.servedAt}` : null,
+    p.salesPointName ? `Selling point :: ${p.salesPointName}` : null,
+    p.servedAt ? `Served by :: ${p.servedAt}` : null,
     p.mpesaRef ? `M-Pesa Ref :: ${p.mpesaRef}` : null,
     ``,
     `Items ::`,

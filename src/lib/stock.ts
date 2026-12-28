@@ -1,12 +1,14 @@
-// Fish-stock domain: harvest -> farm stock -> distribution to outlets ->
-// sales at each outlet.
+// Fish-stock domain: production units (numbered cages, ponds, hatcheries)
+// -> harvests (with size breakdown 4/5/6 and scheduling dates) -> farm
+// stock -> distribution to outlets -> sales at each outlet.
 //
-// A harvest comes from a *source*: a numbered cage, a numbered pond, or
-// the hatchery. Every harvest is counted in pieces AND weighed in kg, so
-// a single record captures both dimensions of the same fish.
+// Every harvest belongs to one production unit and is counted in pieces
+// AND weighed in kg. For each size (4, 5, 6) we store pieces, total kg and
+// the derived quantity per kg (pieces / kg). We also keep the stocking
+// date, expected harvest date and the actual harvest date + time.
 //
-// Balances are never stored - they are always derived from the three
-// event tables, so a missed write can never leave a stale counter behind:
+// Balances are never stored - they are always derived from the event
+// tables, so a missed write can never leave a stale counter behind:
 //   farm stock   = harvests - distributions
 //   outlet stock = distributions - sales
 //
@@ -19,7 +21,7 @@ import { logActivity, type ActorType } from './audit';
 
 export const DEFAULT_OUTLETS = ['Kisumu', 'Nairobi'];
 
-/** Where fish come from. Cages and ponds are numbered; the hatchery is a single source. */
+/** Where fish come from. Cages, ponds and hatcheries are numbered units. */
 export const SOURCE_TYPES = ['cage', 'pond', 'hatchery'] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 
@@ -28,6 +30,10 @@ export const SOURCE_LABELS: Record<SourceType, string> = {
   pond: 'Pond',
   hatchery: 'Hatchery'
 };
+
+/** Fish size grades recorded on every harvest. */
+export const HARVEST_SIZES = [4, 5, 6] as const;
+export type HarvestSizeGrade = (typeof HARVEST_SIZES)[number];
 
 /** Context in which a stock record is written (a signed-in staff member or an agent). */
 export interface StockActor {
@@ -38,10 +44,62 @@ export interface StockActor {
 
 export type StockResult<T> = { ok: true; record: T } | { ok: false; error: string };
 
+export interface SizeBreakdown {
+  size: number;
+  pieces: number;
+  weightKg: number;
+  pcsPerKg: number; // quantity per kg = pieces / kg
+}
+
+/** A production unit (cage, pond or hatchery) with its harvest roll-up. */
+export interface UnitStock {
+  id: string;
+  type: SourceType;
+  number: string;
+  label: string; // "Cage 3", "Pond P2", "Hatchery 1"
+  name: string | null;
+  capacityPieces: number | null;
+  stockDate: string | null;
+  expectedHarvestDate: string | null;
+  notes: string | null;
+  active: boolean;
+  piecesHarvested: number;
+  kgHarvested: number;
+  harvestsCount: number;
+  lastHarvestAt: string | null;
+  lastHarvestPieces: number;
+  lastHarvestKg: number;
+  lastSizes: SizeBreakdown[];
+  sizeTotals: SizeBreakdown[];
+  avgWeightKg: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One harvest record as returned to the admin UI / agents. */
+export interface HarvestRecord {
+  id: string;
+  unitId: string | null;
+  unitLabel: string;
+  unitName: string | null;
+  sourceType: SourceType;
+  sourceNumber: string;
+  stockDate: string | null;
+  expectedHarvestDate: string | null;
+  harvestDate: string; // ISO datetime of the actual harvest
+  pieces: number;
+  weightKg: number;
+  avgPcsPerKg: number;
+  note: string | null;
+  recordedBy: string | null;
+  sizes: SizeBreakdown[];
+  createdAt: string;
+}
+
 export interface SourceStock {
   sourceType: SourceType;
   sourceNumber: string;
-  label: string; // "Cage 3", "Pond P2", "Hatchery"
+  label: string;
   pieces: number;
   kg: number;
   harvests: number;
@@ -77,15 +135,25 @@ export interface StockSnapshot {
   outlets: OutletStock[];
   /** Outlets currently at/below their low-stock thresholds - the alert list. */
   lowStock: { count: number; outlets: OutletStock[] };
+  /** All production units (active and inactive), with their harvest roll-ups. */
+  units: UnitStock[];
+  /** Most recent harvests with their size breakdown. */
+  harvests: HarvestRecord[];
 }
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const r1 = (n: number) => Math.round(n * 10) / 10;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const nonNeg = (n: number) => (n > 0 ? r2(n) : 0);
 
+function coerceUnitType(value: string | undefined | null): SourceType {
+  const t = (value || '').trim().toLowerCase();
+  return (SOURCE_TYPES as readonly string[]).includes(t) ? (t as SourceType) : 'cage';
+}
+
 export function sourceLabel(sourceType: string, sourceNumber: string) {
-  if (sourceType === 'hatchery') return 'Hatchery';
-  return `${SOURCE_LABELS[sourceType as SourceType] ?? sourceType} ${sourceNumber}`;
+  const label = SOURCE_LABELS[sourceType as SourceType] ?? sourceType;
+  return `${label} ${sourceNumber ?? ''}`.trim();
 }
 
 /** The two standing outlets - cheap idempotent create so an already-provisioned DB has them. */
@@ -103,50 +171,197 @@ export async function findOutlet(name: string) {
   return prisma.outlet.findFirst({ where: { name: { contains: q, mode: 'insensitive' }, active: true } });
 }
 
-function startOfToday() {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
+/** Start of today in Nairobi (EAT) so "today" matches the farm's calendar. */
+function startOfTodayEAT() {
+  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Nairobi' });
+  return new Date(`${day}T00:00:00+03:00`);
+}
+
+const unitTypeOrder: Record<string, number> = { cage: 0, pond: 1, hatchery: 2 };
+
+function sortUnits<T extends { type: string; number: string }>(units: T[]): T[] {
+  return [...units].sort((a, b) => {
+    const t = (unitTypeOrder[a.type] ?? 9) - (unitTypeOrder[b.type] ?? 9);
+    if (t !== 0) return t;
+    return a.number.localeCompare(b.number, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+
+function normalizeSizeRows(sizes: { size: number; pieces: number; weightKg: number; pcsPerKg?: number | null }[]): SizeBreakdown[] {
+  return [...sizes]
+    .map((s) => {
+      const pieces = Math.max(0, Math.round(s.pieces));
+      const weightKg = r3(Math.max(0, s.weightKg));
+      const pcsPerKg = weightKg > 0 ? r2(pieces / weightKg) : r2(s.pcsPerKg ?? 0);
+      return { size: Number(s.size), pieces, weightKg, pcsPerKg };
+    })
+    .sort((a, b) => a.size - b.size);
+}
+
+function toHarvestRecord(h: {
+  id: string;
+  unitId: string | null;
+  sourceType: string;
+  sourceNumber: string;
+  stockDate: Date | null;
+  expectedHarvestDate: Date | null;
+  harvestDate: Date;
+  pieces: number;
+  weightKg: number;
+  note: string | null;
+  recordedBy: string | null;
+  createdAt: Date;
+  sizes: { size: number; pieces: number; weightKg: number; pcsPerKg: number | null }[];
+  unit?: { name: string | null } | null;
+}): HarvestRecord {
+  return {
+    id: h.id,
+    unitId: h.unitId,
+    unitLabel: sourceLabel(h.sourceType, h.sourceNumber),
+    unitName: h.unit?.name ?? null,
+    sourceType: (SOURCE_TYPES as readonly string[]).includes(h.sourceType) ? (h.sourceType as SourceType) : 'cage',
+    sourceNumber: h.sourceNumber,
+    stockDate: h.stockDate ? h.stockDate.toISOString() : null,
+    expectedHarvestDate: h.expectedHarvestDate ? h.expectedHarvestDate.toISOString() : null,
+    harvestDate: h.harvestDate.toISOString(),
+    pieces: h.pieces,
+    weightKg: r3(h.weightKg),
+    avgPcsPerKg: h.weightKg > 0 ? r2(h.pieces / h.weightKg) : 0,
+    note: h.note,
+    recordedBy: h.recordedBy,
+    sizes: normalizeSizeRows(h.sizes),
+    createdAt: h.createdAt.toISOString()
+  };
+}
+
+function toUnitStock(
+  u: {
+    id: string;
+    type: string;
+    number: string;
+    name: string | null;
+    capacityPieces: number | null;
+    stockDate: Date | null;
+    expectedHarvestDate: Date | null;
+    notes: string | null;
+    active: boolean;
+    createdAt: Date;
+    updatedAt: Date;
+  },
+  allHarvests: {
+    unitId: string | null;
+    sourceType: string;
+    sourceNumber: string;
+    harvestDate: Date;
+    pieces: number;
+    weightKg: number;
+    sizes: { size: number; pieces: number; weightKg: number; pcsPerKg: number | null }[];
+  }[]
+): UnitStock {
+  const type = coerceUnitType(u.type);
+  const mine = allHarvests.filter(
+    (h) => h.unitId === u.id || (h.sourceType === type && h.sourceNumber === u.number)
+  );
+  const piecesHarvested = mine.reduce((n, h) => n + h.pieces, 0);
+  const kgHarvested = r3(mine.reduce((n, h) => n + h.weightKg, 0));
+  const latest = mine[0];
+  const totals = new Map<number, { pieces: number; weightKg: number }>();
+  for (const h of mine) {
+    for (const s of h.sizes) {
+      const cur = totals.get(s.size) ?? { pieces: 0, weightKg: 0 };
+      cur.pieces += s.pieces;
+      cur.weightKg += s.weightKg;
+      totals.set(s.size, cur);
+    }
+  }
+  const sizeTotals: SizeBreakdown[] = [...totals.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([size, v]) => ({
+      size,
+      pieces: v.pieces,
+      weightKg: r3(v.weightKg),
+      pcsPerKg: v.weightKg > 0 ? r2(v.pieces / v.weightKg) : 0
+    }));
+
+  return {
+    id: u.id,
+    type,
+    number: u.number,
+    label: sourceLabel(type, u.number),
+    name: u.name,
+    capacityPieces: u.capacityPieces,
+    stockDate: u.stockDate ? u.stockDate.toISOString() : null,
+    expectedHarvestDate: u.expectedHarvestDate ? u.expectedHarvestDate.toISOString() : null,
+    notes: u.notes,
+    active: u.active,
+    piecesHarvested,
+    kgHarvested,
+    harvestsCount: mine.length,
+    lastHarvestAt: latest ? latest.harvestDate.toISOString() : null,
+    lastHarvestPieces: latest?.pieces ?? 0,
+    lastHarvestKg: latest ? r3(latest.weightKg) : 0,
+    lastSizes: latest ? normalizeSizeRows(latest.sizes) : [],
+    sizeTotals,
+    avgWeightKg: piecesHarvested > 0 ? r3(kgHarvested / piecesHarvested) : 0,
+    createdAt: u.createdAt.toISOString(),
+    updatedAt: u.updatedAt.toISOString()
+  };
+}
+
+export async function listHarvests(limit = 100): Promise<HarvestRecord[]> {
+  const rows = await prisma.harvest.findMany({
+    orderBy: [{ harvestDate: 'desc' }, { createdAt: 'desc' }],
+    take: Math.min(Math.max(limit, 1), 500),
+    include: { sizes: { orderBy: { size: 'asc' } }, unit: { select: { name: true } } }
+  });
+  return rows.map(toHarvestRecord);
+}
+
+export async function listUnits(): Promise<UnitStock[]> {
+  const snap = await getStockSnapshot();
+  return snap.units;
 }
 
 export async function getStockSnapshot(): Promise<StockSnapshot> {
-  const [outlets, harvestAgg, distAgg, saleAgg, sourceGroups, distByOutlet, saleByOutlet, todayAgg] = await Promise.all([
+  const [outlets, allHarvests, distAgg, saleAgg, unitsRaw, distByOutlet, saleByOutlet] = await Promise.all([
     prisma.outlet.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
-    prisma.harvest.aggregate({ _sum: { pieces: true, weightKg: true }, _count: true }),
+    prisma.harvest.findMany({
+      orderBy: [{ harvestDate: 'desc' }, { createdAt: 'desc' }],
+      include: { sizes: { orderBy: { size: 'asc' } }, unit: { select: { name: true } } }
+    }),
     prisma.stockDistribution.aggregate({ _sum: { pieces: true, weightKg: true }, _count: true }),
     prisma.outletSale.aggregate({ _sum: { pieces: true, weightKg: true, amountKsh: true }, _count: true }),
-    prisma.harvest.groupBy({
-      by: ['sourceType', 'sourceNumber'],
-      _sum: { pieces: true, weightKg: true },
-      _count: true
-    }),
+    prisma.productionUnit.findMany({ orderBy: [{ type: 'asc' }, { number: 'asc' }] }),
     prisma.stockDistribution.groupBy({ by: ['outletId'], _sum: { pieces: true, weightKg: true } }),
-    prisma.outletSale.groupBy({ by: ['outletId'], _sum: { pieces: true, weightKg: true, amountKsh: true }, _count: true }),
-    prisma.harvest.aggregate({ where: { createdAt: { gte: startOfToday() } }, _sum: { pieces: true, weightKg: true }, _count: true })
+    prisma.outletSale.groupBy({ by: ['outletId'], _sum: { pieces: true, weightKg: true, amountKsh: true }, _count: true })
   ]);
 
-  const harvestedPieces = harvestAgg._sum.pieces ?? 0;
-  const harvestedKg = r2(harvestAgg._sum.weightKg ?? 0);
+  const harvestedPieces = allHarvests.reduce((n, h) => n + h.pieces, 0);
+  const harvestedKg = r3(allHarvests.reduce((n, h) => n + h.weightKg, 0));
   const distributedPieces = distAgg._sum.pieces ?? 0;
-  const distributedKg = r2(distAgg._sum.weightKg ?? 0);
+  const distributedKg = r3(distAgg._sum.weightKg ?? 0);
   const soldPieces = saleAgg._sum.pieces ?? 0;
-  const soldKg = r2(saleAgg._sum.weightKg ?? 0);
+  const soldKg = r3(saleAgg._sum.weightKg ?? 0);
 
-  const sources: SourceStock[] = sourceGroups
-    .map((g) => {
-      const pieces = g._sum.pieces ?? 0;
-      const kg = r2(g._sum.weightKg ?? 0);
-      return {
-        sourceType: g.sourceType as SourceType,
-        sourceNumber: g.sourceNumber,
-        label: sourceLabel(g.sourceType, g.sourceNumber),
-        pieces,
-        kg,
-        harvests: g._count,
-        avgWeightKg: pieces > 0 ? r2(kg / pieces) : 0
-      };
-    })
-    .sort((a, b) => a.label.localeCompare(b.label));
+  // Per-source roll-up (kept for compatibility with the stockist agent).
+  const sourceMap = new Map<string, { sourceType: SourceType; sourceNumber: string; pieces: number; kg: number; harvests: number }>();
+  for (const h of allHarvests) {
+    const type = coerceUnitType(h.sourceType);
+    const key = `${type}:${h.sourceNumber}`;
+    const cur = sourceMap.get(key) ?? { sourceType: type, sourceNumber: h.sourceNumber, pieces: 0, kg: 0, harvests: 0 };
+    cur.pieces += h.pieces;
+    cur.kg += h.weightKg;
+    cur.harvests += 1;
+    sourceMap.set(key, cur);
+  }
+  const sources: SourceStock[] = [...sourceMap.values()]
+    .map((s) => ({
+      ...s,
+      label: sourceLabel(s.sourceType, s.sourceNumber),
+      kg: r3(s.kg),
+      avgWeightKg: s.pieces > 0 ? r2(s.kg / s.pieces) : 0
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
 
   // Average weight used to convert between pieces and kg. Hatchery
   // harvests are fingerlings - a few grams each - so including them would
@@ -157,25 +372,32 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
   const foodKg = sources
     .filter((s) => s.sourceType === 'cage' || s.sourceType === 'pond')
     .reduce((n, s) => n + s.kg, 0);
-  const avgWeightKg = foodPieces > 0 ? r2(foodKg / foodPieces) : 0;
+  const avgWeightKg = foodPieces > 0 ? r3(foodKg / foodPieces) : 0;
 
-  const byType = { cage: { pieces: 0, kg: 0, units: 0, harvests: 0 }, pond: { pieces: 0, kg: 0, units: 0, harvests: 0 }, hatchery: { pieces: 0, kg: 0, units: 0, harvests: 0 } } as StockSnapshot['byType'];
+  const byType = {
+    cage: { pieces: 0, kg: 0, units: 0, harvests: 0 },
+    pond: { pieces: 0, kg: 0, units: 0, harvests: 0 },
+    hatchery: { pieces: 0, kg: 0, units: 0, harvests: 0 }
+  } as StockSnapshot['byType'];
   for (const s of sources) {
-    const b = byType[s.sourceType] ?? (byType.cage = { pieces: 0, kg: 0, units: 0, harvests: 0 });
+    const b = byType[s.sourceType];
     b.pieces += s.pieces;
-    b.kg = r2(b.kg + s.kg);
+    b.kg = r3(b.kg + s.kg);
     b.units += 1;
     b.harvests += s.harvests;
   }
+
+  const units = sortUnits(unitsRaw.map((u) => toUnitStock(u, allHarvests)));
+  const harvests = allHarvests.slice(0, 60).map(toHarvestRecord);
 
   const outletRows: OutletStock[] = outlets.map((o) => {
     const d = distByOutlet.find((x) => x.outletId === o.id)?._sum;
     const s = saleByOutlet.find((x) => x.outletId === o.id);
     const sSum = s?._sum;
     const distPieces = d?.pieces ?? 0;
-    const distKg = r2(d?.weightKg ?? 0);
+    const distKg = r3(d?.weightKg ?? 0);
     const outPieces = sSum?.pieces ?? 0;
-    const outKg = r2(sSum?.weightKg ?? 0);
+    const outKg = r3(sSum?.weightKg ?? 0);
     const pieces = Math.max(0, distPieces - outPieces);
     const kg = nonNeg(distKg - outKg);
     const lowPieces = o.lowStockPieces > 0 && pieces <= o.lowStockPieces;
@@ -202,9 +424,11 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
   });
 
   const lowOutlets = outletRows.filter((o) => o.isLow);
+  const startToday = startOfTodayEAT();
+  const todayHarvests = allHarvests.filter((h) => h.harvestDate >= startToday);
 
   return {
-    harvested: { pieces: harvestedPieces, kg: harvestedKg, count: harvestAgg._count },
+    harvested: { pieces: harvestedPieces, kg: harvestedKg, count: allHarvests.length },
     distributed: { pieces: distributedPieces, kg: distributedKg, count: distAgg._count },
     sold: { pieces: soldPieces, kg: soldKg, amountKsh: saleAgg._sum.amountKsh ?? 0, count: saleAgg._count },
     farm: {
@@ -213,14 +437,16 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
     },
     avgWeightKg,
     today: {
-      harvests: todayAgg._count,
-      pieces: todayAgg._sum.pieces ?? 0,
-      kg: r2(todayAgg._sum.weightKg ?? 0)
+      harvests: todayHarvests.length,
+      pieces: todayHarvests.reduce((n, h) => n + h.pieces, 0),
+      kg: r3(todayHarvests.reduce((n, h) => n + h.weightKg, 0))
     },
     sources,
     byType,
     outlets: outletRows,
-    lowStock: { count: lowOutlets.length, outlets: lowOutlets }
+    lowStock: { count: lowOutlets.length, outlets: lowOutlets },
+    units,
+    harvests
   };
 }
 
@@ -243,31 +469,414 @@ function deriveMissing(pieces: number, weightKg: number, avgWeight: number) {
   return { pieces: p, weightKg: kg, estimated };
 }
 
-// ===================== WRITES =====================
-// Each returns { ok, record } or { ok:false, error } with a human-readable
-// message, and writes one AuditLog row. Validation happens against live
-// balances at write time (stock can't go negative).
+// ===================== DATES / VALIDATION =====================
+
+/**
+ * Parses a date/datetime coming from a form or API.
+ * Date-only strings (YYYY-MM-DD) are anchored at 12:00 Nairobi time so they
+ * never drift onto the previous/next day when displayed.
+ */
+export function parseDateInput(value: unknown): Date | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+  const s = String(value).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const d = new Date(`${s}T12:00:00+03:00`);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+export interface HarvestSizeInput {
+  size: number;
+  pieces: number;
+  weightKg?: number;
+  pcsPerKg?: number | null;
+}
+
+/**
+ * Validates the per-size breakdown. Each populated row needs pieces and
+ * either a weight in kg or a quantity-per-kg figure; if only qty/kg is
+ * given, kg is derived (and vice versa). Returns totals for the harvest.
+ */
+function validateSizes(raw: HarvestSizeInput[] | undefined): StockResult<{
+  sizes: SizeBreakdown[];
+  pieces: number;
+  weightKg: number;
+}> {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return { ok: false, error: 'Record at least one size (4, 5 or 6) with pieces counted.' };
+  }
+  const seen = new Set<number>();
+  const out: SizeBreakdown[] = [];
+  for (const item of raw) {
+    if (!item) continue;
+    const piecesRaw = Number(item.pieces);
+    const pieces = Number.isFinite(piecesRaw) ? Math.round(piecesRaw) : 0;
+    // Blank rows (no pieces) are simply ignored.
+    if (pieces <= 0) continue;
+    const size = Math.round(Number(item.size));
+    if (!(HARVEST_SIZES as readonly number[]).includes(size)) {
+      return { ok: false, error: 'Sizes must be 4, 5 or 6.' };
+    }
+    if (seen.has(size)) return { ok: false, error: `Size ${size} is listed more than once.` };
+    seen.add(size);
+
+    const kgRaw = Number(item.weightKg);
+    const pcsRaw = Number(item.pcsPerKg);
+    let weightKg = 0;
+    let pcsPerKg = 0;
+    if (Number.isFinite(kgRaw) && kgRaw > 0) {
+      weightKg = r3(kgRaw);
+      pcsPerKg = r2(pieces / weightKg);
+    } else if (Number.isFinite(pcsRaw) && pcsRaw > 0) {
+      pcsPerKg = r2(pcsRaw);
+      weightKg = r3(pieces / pcsPerKg);
+    } else {
+      return { ok: false, error: `Size ${size}: enter the total kg or the quantity per kg (pcs/kg).` };
+    }
+    if (weightKg <= 0) return { ok: false, error: `Size ${size}: weight must be greater than 0.` };
+    out.push({ size, pieces, weightKg, pcsPerKg });
+  }
+  if (out.length === 0) {
+    return { ok: false, error: 'Record at least one size (4, 5 or 6) with pieces counted.' };
+  }
+  out.sort((a, b) => a.size - b.size);
+  return {
+    ok: true,
+    record: {
+      sizes: out,
+      pieces: out.reduce((n, s) => n + s.pieces, 0),
+      weightKg: r3(out.reduce((n, s) => n + s.weightKg, 0))
+    }
+  };
+}
+
+function parseCapacity(value: unknown): StockResult<number | null> {
+  if (value === undefined || value === null || value === '') return { ok: true, record: null };
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return { ok: false, error: 'Capacity must be 0 or more pieces.' };
+  return { ok: true, record: Math.round(n) };
+}
+
+// ===================== UNIT CRUD =====================
+
+export interface UnitInput {
+  type?: string;
+  number?: string;
+  name?: string | null;
+  capacityPieces?: number | string | null;
+  stockDate?: string | Date | null;
+  expectedHarvestDate?: string | Date | null;
+  notes?: string | null;
+  active?: boolean;
+}
+
+function serializeUnit(u: {
+  id: string;
+  type: string;
+  number: string;
+  name: string | null;
+  capacityPieces: number | null;
+  stockDate: Date | null;
+  expectedHarvestDate: Date | null;
+  notes: string | null;
+  active: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  const type = coerceUnitType(u.type);
+  return {
+    id: u.id,
+    type,
+    number: u.number,
+    label: sourceLabel(type, u.number),
+    name: u.name,
+    capacityPieces: u.capacityPieces,
+    stockDate: u.stockDate ? u.stockDate.toISOString() : null,
+    expectedHarvestDate: u.expectedHarvestDate ? u.expectedHarvestDate.toISOString() : null,
+    notes: u.notes,
+    active: u.active,
+    createdAt: u.createdAt.toISOString(),
+    updatedAt: u.updatedAt.toISOString()
+  };
+}
+
+export async function createUnit(input: UnitInput, actor: StockActor) {
+  const type = (input.type || '').trim().toLowerCase();
+  if (!(SOURCE_TYPES as readonly string[]).includes(type)) {
+    return { ok: false as const, error: 'Unit type must be cage, pond or hatchery.' };
+  }
+  const number = (input.number || '').trim();
+  if (!number) return { ok: false as const, error: `Enter the ${type} number (e.g. 1, 2, 3...).` };
+  if (number.length > 20) return { ok: false as const, error: 'Unit number is too long (max 20 characters).' };
+
+  const existing = await prisma.productionUnit.findUnique({ where: { type_number: { type, number } } });
+  if (existing) return { ok: false as const, error: `${sourceLabel(type, number)} already exists.` };
+
+  const cap = parseCapacity(input.capacityPieces);
+  if (!cap.ok) return cap;
+  if ((input.stockDate && !parseDateInput(input.stockDate)) || (input.expectedHarvestDate && !parseDateInput(input.expectedHarvestDate))) {
+    return { ok: false as const, error: 'Stock date or expected harvest date is not a valid date.' };
+  }
+
+  const unit = await prisma.productionUnit.create({
+    data: {
+      type,
+      number,
+      name: (input.name ?? '').trim() || null,
+      capacityPieces: cap.record,
+      stockDate: parseDateInput(input.stockDate),
+      expectedHarvestDate: parseDateInput(input.expectedHarvestDate),
+      notes: (input.notes ?? '').trim() || null
+    }
+  });
+  const label = sourceLabel(type, number);
+  await logActivity({
+    actorType: actor.type,
+    actorId: actor.id ?? null,
+    actorName: actor.name,
+    action: 'stock.unit_create',
+    entityType: 'ProductionUnit',
+    entityId: unit.id,
+    summary: `added ${label}${unit.name ? ` (${unit.name})` : ''}`
+  });
+  return { ok: true as const, record: serializeUnit(unit) };
+}
+
+/** Adds a numbered range in one go, e.g. cages 1–50. Existing numbers are skipped. */
+export async function bulkCreateUnits(
+  input: { type?: string; from?: number | string; to?: number | string },
+  actor: StockActor
+) {
+  const type = (input.type || '').trim().toLowerCase();
+  if (!(SOURCE_TYPES as readonly string[]).includes(type)) {
+    return { ok: false as const, error: 'Unit type must be cage, pond or hatchery.' };
+  }
+  const from = Math.round(Number(input.from));
+  const to = Math.round(Number(input.to));
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from < 1 || to < from) {
+    return { ok: false as const, error: 'Enter a valid number range (from 1, to a higher number).' };
+  }
+  if (to - from + 1 > 500) return { ok: false as const, error: 'Add at most 500 units at a time.' };
+
+  const existing = await prisma.productionUnit.findMany({ where: { type }, select: { number: true } });
+  const have = new Set(existing.map((u) => u.number));
+  const data: { type: string; number: string }[] = [];
+  for (let n = from; n <= to; n++) {
+    const number = String(n);
+    if (!have.has(number)) data.push({ type, number });
+  }
+  const total = to - from + 1;
+  const skipped = total - data.length;
+  if (data.length > 0) await prisma.productionUnit.createMany({ data, skipDuplicates: true });
+
+  const label = SOURCE_LABELS[type as SourceType];
+  await logActivity({
+    actorType: actor.type,
+    actorId: actor.id ?? null,
+    actorName: actor.name,
+    action: 'stock.unit_bulk_create',
+    entityType: 'ProductionUnit',
+    summary: `added ${data.length} ${label.toLowerCase()}${data.length === 1 ? '' : 's'} (${label} ${from}–${label} ${to})${skipped ? `, skipped ${skipped} existing` : ''}`
+  });
+  return { ok: true as const, record: { created: data.length, skipped } };
+}
+
+export async function updateUnit(id: string, input: UnitInput, actor: StockActor) {
+  if (!id) return { ok: false as const, error: 'Unit id is required.' };
+  const existing = await prisma.productionUnit.findUnique({ where: { id } });
+  if (!existing) return { ok: false as const, error: 'Unit not found.' };
+
+  const type = input.type !== undefined ? (input.type || '').trim().toLowerCase() : existing.type;
+  if (!(SOURCE_TYPES as readonly string[]).includes(type)) {
+    return { ok: false as const, error: 'Unit type must be cage, pond or hatchery.' };
+  }
+  const number = input.number !== undefined ? (input.number || '').trim() : existing.number;
+  if (!number) return { ok: false as const, error: `Enter the ${type} number.` };
+  if (number.length > 20) return { ok: false as const, error: 'Unit number is too long (max 20 characters).' };
+
+  if (type !== existing.type || number !== existing.number) {
+    const clash = await prisma.productionUnit.findUnique({ where: { type_number: { type, number } } });
+    if (clash && clash.id !== existing.id) return { ok: false as const, error: `${sourceLabel(type, number)} already exists.` };
+  }
+
+  let capacityPieces = existing.capacityPieces;
+  if (input.capacityPieces !== undefined) {
+    const cap = parseCapacity(input.capacityPieces);
+    if (!cap.ok) return cap;
+    capacityPieces = cap.record;
+  }
+
+  let stockDate = existing.stockDate;
+  if (input.stockDate !== undefined) {
+    stockDate = parseDateInput(input.stockDate);
+    if (input.stockDate && !stockDate) return { ok: false as const, error: 'Stock date is not a valid date.' };
+  }
+  let expectedHarvestDate = existing.expectedHarvestDate;
+  if (input.expectedHarvestDate !== undefined) {
+    expectedHarvestDate = parseDateInput(input.expectedHarvestDate);
+    if (input.expectedHarvestDate && !expectedHarvestDate) return { ok: false as const, error: 'Expected harvest date is not a valid date.' };
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const u = await tx.productionUnit.update({
+      where: { id },
+      data: {
+        type,
+        number,
+        name: input.name !== undefined ? ((input.name ?? '').trim() || null) : existing.name,
+        capacityPieces,
+        stockDate,
+        expectedHarvestDate,
+        notes: input.notes !== undefined ? ((input.notes ?? '').trim() || null) : existing.notes,
+        active: input.active !== undefined ? Boolean(input.active) : existing.active
+      }
+    });
+    // Keep harvest history attached to the same unit label after a rename.
+    if (type !== existing.type || number !== existing.number) {
+      await tx.harvest.updateMany({
+        where: { unitId: id },
+        data: { sourceType: type, sourceNumber: number }
+      });
+    }
+    return u;
+  });
+
+  const oldLabel = sourceLabel(existing.type, existing.number);
+  const newLabel = sourceLabel(type, number);
+  await logActivity({
+    actorType: actor.type,
+    actorId: actor.id ?? null,
+    actorName: actor.name,
+    action: 'stock.unit_update',
+    entityType: 'ProductionUnit',
+    entityId: updated.id,
+    summary: oldLabel !== newLabel ? `renamed ${oldLabel} to ${newLabel}` : `updated ${newLabel}`
+  });
+  return { ok: true as const, record: serializeUnit(updated) };
+}
+
+export async function deleteUnit(id: string, actor: StockActor) {
+  if (!id) return { ok: false as const, error: 'Unit id is required.' };
+  const existing = await prisma.productionUnit.findUnique({ where: { id }, include: { _count: { select: { harvests: true } } } });
+  if (!existing) return { ok: false as const, error: 'Unit not found.' };
+  await prisma.productionUnit.delete({ where: { id } });
+  const label = sourceLabel(existing.type, existing.number);
+  await logActivity({
+    actorType: actor.type,
+    actorId: actor.id ?? null,
+    actorName: actor.name,
+    action: 'stock.unit_delete',
+    entityType: 'ProductionUnit',
+    entityId: id,
+    summary: `deleted ${label}${existing._count.harvests ? ` (its ${existing._count.harvests} harvest record${existing._count.harvests === 1 ? '' : 's'} kept in history)` : ''}`
+  });
+  return { ok: true as const, record: { id, label, keptHarvests: existing._count.harvests } };
+}
+
+// ===================== HARVEST CRUD =====================
+
+export interface HarvestInput {
+  unitId?: string;
+  sourceType?: string;
+  sourceNumber?: string;
+  stockDate?: string | Date | null;
+  expectedHarvestDate?: string | Date | null;
+  harvestDate?: string | Date | null;
+  sizes?: HarvestSizeInput[];
+  note?: string | null;
+}
+
+async function resolveHarvestUnit(input: Pick<HarvestInput, 'unitId' | 'sourceType' | 'sourceNumber'>) {
+  let unit = null;
+  if (input.unitId) {
+    unit = await prisma.productionUnit.findUnique({ where: { id: input.unitId } });
+    if (!unit) return { ok: false as const, error: 'Selected cage/pond/hatchery was not found - refresh and pick it again.' };
+  } else {
+    const sourceType = coerceUnitType(input.sourceType);
+    const sourceNumber = (input.sourceNumber || '').trim() || (sourceType === 'hatchery' ? '1' : '');
+    if (!sourceNumber) return { ok: false as const, error: `A ${sourceType} number is required (e.g. 3).` };
+    unit = await prisma.productionUnit.findUnique({ where: { type_number: { type: sourceType, number: sourceNumber } } });
+    if (!unit) return { ok: false as const, error: `${sourceLabel(sourceType, sourceNumber)} is not set up yet - add it under Units first.` };
+  }
+  if (!unit.active) return { ok: false as const, error: `${sourceLabel(unit.type, unit.number)} is inactive - reactivate it or pick another unit.` };
+  return { ok: true as const, unit };
+}
+
+function describeSizes(sizes: SizeBreakdown[]) {
+  return sizes
+    .map((s) => `size ${s.size}: ${s.pieces} pcs / ${s.weightKg} kg (${s.pcsPerKg}/kg)`)
+    .join(', ');
+}
 
 export async function recordHarvest(
-  input: { sourceType?: string; sourceNumber?: string; pieces: number; weightKg: number; note?: string | null },
+  input: HarvestInput,
   actor: StockActor
-): Promise<StockResult<{ id: string; sourceType: SourceType; sourceNumber: string; label: string; pieces: number; weightKg: number }>> {
-  const sourceType = ((input.sourceType || 'cage') as string).toLowerCase() as SourceType;
-  if (!SOURCE_TYPES.includes(sourceType)) return { ok: false, error: 'Source must be cage, pond or hatchery.' };
+): Promise<
+  StockResult<{
+    id: string;
+    unitId: string;
+    sourceType: SourceType;
+    sourceNumber: string;
+    label: string;
+    pieces: number;
+    weightKg: number;
+    harvestDate: string;
+    sizes: SizeBreakdown[];
+  }>
+> {
+  const unitRes = await resolveHarvestUnit(input);
+  if (!unitRes.ok) return unitRes;
+  const unit = unitRes.unit;
+  const type = coerceUnitType(unit.type);
 
-  const sourceNumber = sourceType === 'hatchery' ? '1' : (input.sourceNumber || '').trim();
-  if (sourceType !== 'hatchery' && !sourceNumber)
-    return { ok: false, error: `A ${sourceType} number is required (e.g. 3 or P2).` };
+  const sizesRes = validateSizes(input.sizes);
+  if (!sizesRes.ok) return sizesRes;
+  const { sizes, pieces, weightKg } = sizesRes.record;
 
-  const pieces = Math.round(Number(input.pieces));
-  const weightKg = r2(Number(input.weightKg));
-  if (!Number.isFinite(pieces) || pieces <= 0) return { ok: false, error: 'Pieces must be a whole number greater than 0.' };
-  if (!Number.isFinite(weightKg) || weightKg <= 0) return { ok: false, error: 'Weight in kg must be greater than 0.' };
+  let harvestDate = parseDateInput(input.harvestDate);
+  if (input.harvestDate !== undefined && input.harvestDate !== null && input.harvestDate !== '' && !harvestDate) {
+    return { ok: false, error: 'Harvest date/time is not valid.' };
+  }
+  if (!harvestDate) harvestDate = new Date();
+
+  let stockDate: Date | null;
+  if (input.stockDate !== undefined) {
+    stockDate = parseDateInput(input.stockDate);
+    if (input.stockDate && !stockDate) return { ok: false, error: 'Stock date is not a valid date.' };
+  } else {
+    stockDate = unit.stockDate;
+  }
+  let expectedHarvestDate: Date | null;
+  if (input.expectedHarvestDate !== undefined) {
+    expectedHarvestDate = parseDateInput(input.expectedHarvestDate);
+    if (input.expectedHarvestDate && !expectedHarvestDate) return { ok: false, error: 'Expected harvest date is not a valid date.' };
+  } else {
+    expectedHarvestDate = unit.expectedHarvestDate;
+  }
 
   const harvest = await prisma.harvest.create({
-    data: { sourceType, sourceNumber, pieces, weightKg, note: input.note?.trim() || null, recordedBy: actor.name }
+    data: {
+      unitId: unit.id,
+      sourceType: type,
+      sourceNumber: unit.number,
+      stockDate,
+      expectedHarvestDate,
+      harvestDate,
+      pieces,
+      weightKg,
+      note: (input.note ?? '').trim() || null,
+      recordedBy: actor.name,
+      sizes: {
+        create: sizes.map((s) => ({ size: s.size, pieces: s.pieces, weightKg: s.weightKg, pcsPerKg: s.pcsPerKg }))
+      }
+    }
   });
-  const label = sourceLabel(sourceType, sourceNumber);
+
+  const label = sourceLabel(type, unit.number);
   await logActivity({
     actorType: actor.type,
     actorId: actor.id ?? null,
@@ -275,10 +884,148 @@ export async function recordHarvest(
     action: 'stock.harvest',
     entityType: 'Harvest',
     entityId: harvest.id,
-    summary: `harvested ${pieces} pieces (${weightKg} kg) from ${label}`
+    summary: `harvested ${pieces} pieces (${r2(weightKg)} kg) from ${label} - ${describeSizes(sizes)}`,
+    metadata: { unitId: unit.id, pieces, weightKg, sizes, harvestDate: harvest.harvestDate.toISOString() }
   });
-  return { ok: true, record: { id: harvest.id, sourceType, sourceNumber, label, pieces, weightKg } };
+  return {
+    ok: true,
+    record: {
+      id: harvest.id,
+      unitId: unit.id,
+      sourceType: type,
+      sourceNumber: unit.number,
+      label,
+      pieces,
+      weightKg,
+      harvestDate: harvest.harvestDate.toISOString(),
+      sizes
+    }
+  };
 }
+
+export async function updateHarvest(id: string, input: HarvestInput, actor: StockActor) {
+  if (!id) return { ok: false as const, error: 'Harvest id is required.' };
+  const existing = await prisma.harvest.findUnique({ where: { id }, include: { sizes: true } });
+  if (!existing) return { ok: false as const, error: 'Harvest record not found.' };
+
+  const unitRes = await resolveHarvestUnit({
+    unitId: input.unitId ?? existing.unitId ?? undefined,
+    sourceType: input.sourceType ?? existing.sourceType,
+    sourceNumber: input.sourceNumber ?? existing.sourceNumber
+  });
+  if (!unitRes.ok) return unitRes;
+  const unit = unitRes.unit;
+  const type = coerceUnitType(unit.type);
+
+  const sizesRes = validateSizes(input.sizes ?? existing.sizes.map((s) => ({ size: s.size, pieces: s.pieces, weightKg: s.weightKg, pcsPerKg: s.pcsPerKg })));
+  if (!sizesRes.ok) return sizesRes;
+  const { sizes, pieces, weightKg } = sizesRes.record;
+
+  let harvestDate = existing.harvestDate;
+  if (input.harvestDate !== undefined && input.harvestDate !== null && input.harvestDate !== '') {
+    const d = parseDateInput(input.harvestDate);
+    if (!d) return { ok: false as const, error: 'Harvest date/time is not valid.' };
+    harvestDate = d;
+  }
+  let stockDate = existing.stockDate;
+  if (input.stockDate !== undefined) {
+    stockDate = parseDateInput(input.stockDate);
+    if (input.stockDate && !stockDate) return { ok: false as const, error: 'Stock date is not a valid date.' };
+  }
+  let expectedHarvestDate = existing.expectedHarvestDate;
+  if (input.expectedHarvestDate !== undefined) {
+    expectedHarvestDate = parseDateInput(input.expectedHarvestDate);
+    if (input.expectedHarvestDate && !expectedHarvestDate) return { ok: false as const, error: 'Expected harvest date is not a valid date.' };
+  }
+
+  // Never let an edit shrink total harvested stock below what was already sent out.
+  const [harvestAgg, distAgg] = await Promise.all([
+    prisma.harvest.aggregate({ _sum: { pieces: true, weightKg: true } }),
+    prisma.stockDistribution.aggregate({ _sum: { pieces: true, weightKg: true } })
+  ]);
+  const newTotalPieces = (harvestAgg._sum.pieces ?? 0) - existing.pieces + pieces;
+  const newTotalKg = (harvestAgg._sum.weightKg ?? 0) - existing.weightKg + weightKg;
+  const distPieces = distAgg._sum.pieces ?? 0;
+  const distKg = distAgg._sum.weightKg ?? 0;
+  if (newTotalPieces < distPieces || newTotalKg + 0.01 < distKg) {
+    return {
+      ok: false as const,
+      error: `Cannot reduce below what was already sent to outlets (${distPieces} pieces / ${r2(distKg)} kg distributed).`
+    };
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.harvestSize.deleteMany({ where: { harvestId: id } });
+    await tx.harvest.update({
+      where: { id },
+      data: {
+        unitId: unit.id,
+        sourceType: type,
+        sourceNumber: unit.number,
+        stockDate,
+        expectedHarvestDate,
+        harvestDate,
+        pieces,
+        weightKg,
+        note: input.note !== undefined ? ((input.note ?? '').trim() || null) : existing.note,
+        sizes: {
+          create: sizes.map((s) => ({ size: s.size, pieces: s.pieces, weightKg: s.weightKg, pcsPerKg: s.pcsPerKg }))
+        }
+      }
+    });
+  });
+
+  const label = sourceLabel(type, unit.number);
+  await logActivity({
+    actorType: actor.type,
+    actorId: actor.id ?? null,
+    actorName: actor.name,
+    action: 'stock.harvest_update',
+    entityType: 'Harvest',
+    entityId: id,
+    summary: `updated harvest from ${label}: ${pieces} pieces (${r2(weightKg)} kg) - ${describeSizes(sizes)}`
+  });
+  return {
+    ok: true as const,
+    record: { id, unitId: unit.id, label, pieces, weightKg, harvestDate: harvestDate.toISOString(), sizes }
+  };
+}
+
+export async function deleteHarvest(id: string, actor: StockActor) {
+  if (!id) return { ok: false as const, error: 'Harvest id is required.' };
+  const existing = await prisma.harvest.findUnique({ where: { id }, include: { sizes: true } });
+  if (!existing) return { ok: false as const, error: 'Harvest record not found.' };
+
+  const [harvestAgg, distAgg] = await Promise.all([
+    prisma.harvest.aggregate({ _sum: { pieces: true, weightKg: true } }),
+    prisma.stockDistribution.aggregate({ _sum: { pieces: true, weightKg: true } })
+  ]);
+  const remainingPieces = (harvestAgg._sum.pieces ?? 0) - existing.pieces;
+  const remainingKg = (harvestAgg._sum.weightKg ?? 0) - existing.weightKg;
+  const distPieces = distAgg._sum.pieces ?? 0;
+  const distKg = distAgg._sum.weightKg ?? 0;
+  if (remainingPieces < distPieces || remainingKg + 0.01 < distKg) {
+    return {
+      ok: false as const,
+      error: `Cannot delete this harvest - only ${remainingPieces} pieces / ${r2(remainingKg)} kg would remain, but ${distPieces} pieces / ${r2(distKg)} kg were already sent to outlets.`
+    };
+  }
+
+  await prisma.harvest.delete({ where: { id } });
+  const label = sourceLabel(existing.sourceType, existing.sourceNumber);
+  await logActivity({
+    actorType: actor.type,
+    actorId: actor.id ?? null,
+    actorName: actor.name,
+    action: 'stock.harvest_delete',
+    entityType: 'Harvest',
+    entityId: id,
+    summary: `deleted harvest from ${label}: ${existing.pieces} pieces (${r2(existing.weightKg)} kg)`
+  });
+  return { ok: true as const, record: { id, label } };
+}
+
+// ===================== DISTRIBUTIONS / OUTLET SALES =====================
 
 export async function recordDistribution(
   input: { outletId?: string; outlet?: string; pieces: number; weightKg: number; note?: string | null },

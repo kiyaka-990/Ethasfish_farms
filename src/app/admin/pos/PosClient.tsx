@@ -1,21 +1,35 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Plus, Minus, X, Loader2, Banknote, Smartphone, Printer, ReceiptText, ShoppingCart, Clock } from 'lucide-react';
+import {
+  Search, Plus, Minus, X, Loader2, Banknote, Smartphone, Printer, ReceiptText,
+  ShoppingCart, Clock, MapPin, Pencil, Save, Store, Fish
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { fmtKsh } from '@/lib/utils';
 import { printIsolated } from '@/lib/print';
 import PosAssistant from './PosAssistant';
 import InstallPosButton from './InstallPosButton';
 
-interface Variant { id: string; label: string; weight: string; priceKsh: number; stock: number; active: boolean; }
+interface Variant {
+  id: string; label: string; weight: string;
+  priceKsh: number; basePriceKsh: number; isOverride: boolean;
+  stock: number; active: boolean;
+}
 interface Product { id: string; name: string; type: string; imageUrl?: string | null; active: boolean; variants: Variant[]; }
+interface PosLocation { key: string; name: string; kind: 'farm' | 'outlet'; subtitle: string; }
 interface CartLine { variantId: string; productId: string; productName: string; variantLabel: string; unitPrice: number; quantity: number; maxStock: number; }
 
 const QUICK_CASH = [500, 1000, 2000, 5000];
+const LOCATION_STORAGE_KEY = 'ethasfish.pos.location';
+const OUTLET_WHOLE_DEFAULT = 400;
 
 export default function PosClient() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [locations, setLocations] = useState<PosLocation[]>([]);
+  const [location, setLocation] = useState<PosLocation | null>(null);
+  const [role, setRole] = useState('');
   const [loading, setLoading] = useState(true);
+  const [locLoading, setLocLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -34,30 +48,97 @@ export default function PosClient() {
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<{ text: string; orderNumber: string; method: string } | null>(null);
   const [vatRate, setVatRate] = useState(0);
+  const [priceModalOpen, setPriceModalOpen] = useState(false);
+  const [priceDraft, setPriceDraft] = useState<Record<string, string>>({});
+  const [savingPrices, setSavingPrices] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    fetch('/api/admin/products')
-      .then(r => r.json())
-      .then(d => setProducts((d.products || []).filter((p: Product) => p.active)))
-      .finally(() => setLoading(false));
+  function applyData(data: any, repriceCart: boolean) {
+    const nextProducts: Product[] = data.products || [];
+    setProducts(nextProducts);
+    setLocations(data.locations || []);
+    if (data.location) setLocation(data.location);
+    setVatRate(data.vatRate || 0);
+    if (data.role) setRole(data.role);
+    if (repriceCart) {
+      setCart(prev => prev
+        .map(l => {
+          let found: Variant | undefined;
+          for (const p of nextProducts) {
+            const v = p.variants.find(x => x.id === l.variantId);
+            if (v) { found = v; break; }
+          }
+          if (!found || found.priceKsh <= 0) return null;
+          return { ...l, unitPrice: found.priceKsh, maxStock: found.stock, quantity: Math.min(l.quantity, found.stock) };
+        })
+        .filter((l): l is CartLine => Boolean(l) && (l as CartLine).quantity > 0));
+    }
+  }
 
-    fetch('/api/admin/pos').then(r => r.json()).then(d => setVatRate(d.vatRate || 0)).catch(() => {});
+  useEffect(() => {
+    let saved = '';
+    try { saved = localStorage.getItem(LOCATION_STORAGE_KEY) || ''; } catch {}
+    (async () => {
+      try {
+        let res = await fetch(`/api/admin/pos${saved ? `?location=${encodeURIComponent(saved)}` : ''}`, { cache: 'no-store' });
+        let data = await res.json().catch(() => ({}));
+        // The saved outlet may have been removed since last visit - fall back to the farm till.
+        if (!res.ok && saved) {
+          res = await fetch('/api/admin/pos', { cache: 'no-store' });
+          data = await res.json().catch(() => ({}));
+        }
+        if (!res.ok) throw new Error(data.error || 'Could not load the till');
+        applyData(data, false);
+      } catch (e: any) {
+        toast.error(e?.message || 'Could not load the till');
+      } finally {
+        setLoading(false);
+      }
+    })();
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/pos-sw.js', { scope: '/admin/pos/' }).catch(() => {});
     }
   }, []);
 
+  async function switchLocation(key: string) {
+    if (!key || key === location?.key || locLoading) return;
+    setLocLoading(true);
+    try {
+      const res = await fetch(`/api/admin/pos?location=${encodeURIComponent(key)}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { toast.error(data.error || 'Could not switch selling point'); return; }
+      applyData(data, true);
+      try { localStorage.setItem(LOCATION_STORAGE_KEY, data.location?.key || key); } catch {}
+      if (cart.length > 0) toast.success(`Cart repriced for ${data.location?.name || 'selling point'}`);
+    } catch {
+      toast.error('Connection issue - try again');
+    } finally {
+      setLocLoading(false);
+    }
+  }
+
+  async function reloadCatalog() {
+    if (!location) return;
+    try {
+      const res = await fetch(`/api/admin/pos?location=${encodeURIComponent(location.key)}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) applyData(data, true);
+    } catch { /* silent - next action will surface errors */ }
+  }
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     // Quote-based items (priceKsh 0, e.g. consultancy) aren't ring-up-able
     // at a till - they're handled as a follow-up, not a cash sale.
     const sellable = products
-      .map(p => ({ ...p, variants: p.variants.filter(v => v.priceKsh > 0) }))
-      .filter(p => p.variants.length > 0);
+      .map(p => ({ ...p, variants: p.variants.filter(v => v.priceKsh > 0 && v.active) }))
+      .filter(p => p.active && p.variants.length > 0);
     if (!q) return sellable;
-    return sellable.filter(p => p.name.toLowerCase().includes(q));
+    return sellable.filter(p =>
+      p.name.toLowerCase().includes(q) ||
+      p.variants.some(v => v.label.toLowerCase().includes(q))
+    );
   }, [products, query]);
 
   const total = useMemo(() => cart.reduce((s, l) => s + l.unitPrice * l.quantity, 0), [cart]);
@@ -107,6 +188,7 @@ export default function PosClient() {
 
   async function completeSale() {
     if (cart.length === 0) return;
+    if (!location) return toast.error('Pick a selling point first');
     if (method === 'mpesa' && !mpesaRef.trim()) return toast.error('Enter the M-Pesa reference code');
     if (cashShort) return toast.error('Cash received is less than the total');
     if (method === 'credit') {
@@ -120,6 +202,7 @@ export default function PosClient() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          locationKey: location.key,
           items: cart.map(l => ({ variantId: l.variantId, quantity: l.quantity })),
           paymentMethod: method,
           cashReceived: method === 'cash' ? Number(cashReceived) : undefined,
@@ -133,11 +216,63 @@ export default function PosClient() {
       if (!res.ok) { toast.error(data.error || 'Sale failed'); return; }
       setReceipt({ text: data.receiptText, orderNumber: data.order.orderNumber, method });
       toast.success(method === 'credit' ? 'Given on credit - balance due' : 'Sale complete');
-      fetch('/api/admin/products').then(r => r.json()).then(d => setProducts((d.products || []).filter((p: Product) => p.active)));
+      // Refresh stock counts for this selling point.
+      reloadCatalog();
     } catch {
       toast.error('Connection issue - try again');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function openPriceEditor() {
+    const draft: Record<string, string> = {};
+    for (const p of products) {
+      for (const v of p.variants) {
+        if (v.priceKsh > 0 || v.basePriceKsh > 0) draft[v.id] = String(v.priceKsh);
+      }
+    }
+    setPriceDraft(draft);
+    setPriceModalOpen(true);
+  }
+
+  function defaultPriceFor(p: Product, v: Variant) {
+    if (location?.kind === 'outlet' && p.type === 'whole' && v.basePriceKsh > 0) return OUTLET_WHOLE_DEFAULT;
+    return v.basePriceKsh;
+  }
+
+  async function savePrices() {
+    if (!location) return;
+    const rows: { variantId: string; priceKsh: number }[] = [];
+    for (const p of products) {
+      for (const v of p.variants) {
+        if (priceDraft[v.id] === undefined) continue;
+        const raw = (priceDraft[v.id] ?? '').trim();
+        const val = Number(raw);
+        if (!raw || !Number.isInteger(val) || val <= 0) {
+          return toast.error(`Enter a positive whole-shilling price for ${p.name} - ${v.label}`);
+        }
+        rows.push({ variantId: v.id, priceKsh: val });
+      }
+    }
+    if (rows.length === 0) return toast.error('No prices to save');
+
+    setSavingPrices(true);
+    try {
+      const res = await fetch('/api/admin/pos', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ locationKey: location.key, prices: rows })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { toast.error(data.error || 'Could not save prices'); return; }
+      toast.success(`Prices updated for ${location.name}`);
+      setPriceModalOpen(false);
+      await reloadCatalog();
+    } catch {
+      toast.error('Connection issue - try again');
+    } finally {
+      setSavingPrices(false);
     }
   }
 
@@ -171,15 +306,57 @@ export default function PosClient() {
         </div>
       </div>
 
+      {/* Selling point (farm gate vs outlets) + price editor for admins */}
+      <div className="glass-strong rounded-2xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] uppercase tracking-wider text-muted flex items-center gap-1.5 mr-1">
+            <MapPin className="w-3.5 h-3.5 text-[var(--accent)]" /> Selling at
+          </span>
+          {locations.map(l => {
+            const active = location?.key === l.key;
+            const Icon = l.kind === 'farm' ? Fish : Store;
+            return (
+              <button
+                key={l.key}
+                onClick={() => switchLocation(l.key)}
+                disabled={locLoading}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors flex items-center gap-1.5 disabled:opacity-60 ${
+                  active
+                    ? 'border-transparent bg-gradient-to-br from-[var(--accent-light)] to-[var(--accent)] text-white shadow-sm'
+                    : 'border-[var(--border-color)] text-secondary hover:text-primary hover:border-[var(--accent)]'
+                }`}
+                title={l.subtitle}
+              >
+                <Icon className="w-3.5 h-3.5" /> {l.name}
+              </button>
+            );
+          })}
+          {locLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />}
+          {role === 'admin' && location && (
+            <button onClick={openPriceEditor} className="btn-glass !py-2 !px-3.5 text-xs ml-auto">
+              <Pencil className="w-3.5 h-3.5" /> Edit prices for {location.name}
+            </button>
+          )}
+        </div>
+        {location && (
+          <p className="text-[11px] text-muted">
+            {location.kind === 'farm'
+              ? 'Farm gate prices (default catalog price - e.g. whole tilapia KSh 380/kg).'
+              : 'Outlet prices (whole tilapia defaults to KSh 400/kg; other items use their catalog price unless overridden).'}
+            {' '}Prices are applied on the server when you charge.
+          </p>
+        )}
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6 items-start">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {loading && <p className="text-muted text-sm col-span-2">Loading products...</p>}
+          {loading && <p className="text-muted text-sm col-span-2 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading products...</p>}
           {!loading && filtered.length === 0 && <p className="text-muted text-sm col-span-2">No products match.</p>}
           {filtered.map(p => (
             <div key={p.id} className="glass-soft rounded-2xl p-4">
               <p className="font-semibold text-primary text-sm mb-2.5">{p.name}</p>
               <div className="flex flex-wrap gap-1.5">
-                {p.variants.filter(v => v.active).map(v => (
+                {p.variants.map(v => (
                   <button
                     key={v.id}
                     onClick={() => addToCart(p, v)}
@@ -189,6 +366,7 @@ export default function PosClient() {
                   >
                     <span className="text-secondary">{v.label}</span>{' '}
                     <span className="font-semibold text-primary">{fmtKsh(v.priceKsh)}</span>
+                    {v.isOverride && <span className="ml-1 text-[9px] uppercase tracking-wide text-amber-600">custom</span>}
                   </button>
                 ))}
               </div>
@@ -197,7 +375,14 @@ export default function PosClient() {
         </div>
 
         <div className="glass-strong rounded-2xl p-5 sticky top-8">
-          <p className="font-display font-bold text-lg text-primary mb-4">Current Sale</p>
+          <div className="flex items-start justify-between gap-2 mb-4">
+            <p className="font-display font-bold text-lg text-primary">Current Sale</p>
+            {location && (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border-color)] text-secondary whitespace-nowrap">
+                {location.name}
+              </span>
+            )}
+          </div>
           {cart.length === 0 ? (
             <p className="text-muted text-sm">Tap a product to add it.</p>
           ) : (
@@ -229,7 +414,7 @@ export default function PosClient() {
           </div>
           <button
             onClick={() => setCheckoutOpen(true)}
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 || !location}
             className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-br from-[var(--accent-light)] to-[var(--accent)] disabled:opacity-40 shadow-sm"
           >
             Charge {fmtKsh(total)}
@@ -240,10 +425,11 @@ export default function PosClient() {
       {checkoutOpen && !receipt && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4">
           <div className="glass-strong rounded-2xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between mb-1">
               <p className="font-display font-bold text-lg text-primary">Take Payment · {fmtKsh(total)}</p>
               <button onClick={() => setCheckoutOpen(false)} className="text-muted hover:text-primary"><X className="w-5 h-5" /></button>
             </div>
+            {location && <p className="text-[11px] text-muted mb-4">Selling point: <span className="text-secondary font-medium">{location.name}</span></p>}
 
             <div className="flex gap-2 mb-4">
               <button onClick={() => setMethod('cash')} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium border transition-colors ${method === 'cash' ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]' : 'border-[var(--border-color)] text-secondary'}`}>
@@ -321,12 +507,68 @@ export default function PosClient() {
 
             <button
               onClick={completeSale}
-              disabled={submitting || (method === 'cash' && cashShort) || (method === 'mpesa' && !mpesaRef.trim()) || (method === 'credit' && (!customerName.trim() || !customerPhone.trim() || !dueDate))}
+              disabled={submitting || !location || (method === 'cash' && cashShort) || (method === 'mpesa' && !mpesaRef.trim()) || (method === 'credit' && (!customerName.trim() || !customerPhone.trim() || !dueDate))}
               className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-br from-[var(--accent-light)] to-[var(--accent)] disabled:opacity-40 flex items-center justify-center gap-2"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ReceiptText className="w-4 h-4" />}
               {method === 'credit' ? `Give on Credit · ${fmtKsh(total)}` : 'Complete Sale'}
             </button>
+          </div>
+        </div>
+      )}
+
+      {priceModalOpen && location && (
+        <div className="fixed inset-0 z-[92] flex items-center justify-center bg-black/50 p-4" onClick={() => !savingPrices && setPriceModalOpen(false)}>
+          <div className="glass-strong rounded-2xl p-5 sm:p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3 mb-1">
+              <div>
+                <h3 className="font-display font-bold text-lg text-primary">POS prices · {location.name}</h3>
+                <p className="text-[11px] text-muted mt-0.5">
+                  Changes apply only to sales rung up at this selling point - catalog and online prices stay unchanged.
+                </p>
+              </div>
+              <button onClick={() => setPriceModalOpen(false)} disabled={savingPrices} className="text-muted hover:text-primary"><X className="w-5 h-5" /></button>
+            </div>
+
+            <div className="space-y-2.5 my-4">
+              {products.map(p => {
+                const vs = p.variants.filter(v => priceDraft[v.id] !== undefined);
+                if (vs.length === 0) return null;
+                return (
+                  <div key={p.id} className="glass rounded-xl p-3">
+                    <p className="text-sm font-semibold text-primary mb-2">{p.name}</p>
+                    <div className="space-y-2">
+                      {vs.map(v => (
+                        <div key={v.id} className="flex items-center gap-2">
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs text-secondary truncate">{v.label} <span className="text-muted">({v.weight})</span></p>
+                            <p className="text-[10px] text-muted">default {fmtKsh(defaultPriceFor(p, v))}</p>
+                          </div>
+                          <span className="text-[10px] text-muted">KSh</span>
+                          <input
+                            type="number"
+                            min={1}
+                            step={1}
+                            inputMode="numeric"
+                            className="input-glass !w-24 !py-1.5 text-xs text-right"
+                            value={priceDraft[v.id] ?? ''}
+                            onChange={e => setPriceDraft(prev => ({ ...prev, [v.id]: e.target.value }))}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setPriceModalOpen(false)} disabled={savingPrices} className="btn-glass flex-1 justify-center">Cancel</button>
+              <button type="button" onClick={savePrices} disabled={savingPrices} className="btn-primary flex-1 justify-center">
+                {savingPrices ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                Save prices
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -6,7 +6,7 @@
   "description": "Ethasfish Farms (https://www.ethasfishfarms.com) - Premium Nile Tilapia, certified fingerlings, floating fish feeds, and tilapia & catfish aquaculture consultancy in Kenya.",
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && next build",
+    "build": "prisma generate && prisma db push --skip-generate && node scripts/migrate-stock.mjs && next build",
     "start": "next start",
     "lint": "next lint",
     "db:push": "dotenv -e .env.local -- prisma db push",

@@ -1,51 +1,24 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Fish, Plus, Send, Bot, ArrowDownCircle, ArrowUpCircle, AlertTriangle, Store } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { fmtKsh } from '@/lib/utils';
+import FarmStockDashboard from '@/components/admin/FarmStockDashboard';
+import type { StockSnapshot } from '@/lib/stock';
 
-interface SourceStock {
-  sourceType: string; sourceNumber: string; label: string;
-  pieces: number; kg: number; harvests: number; avgWeightKg: number;
-}
-interface OutletStock {
-  id: string; name: string;
-  distributedPieces: number; distributedKg: number;
-  soldPieces: number; soldKg: number;
-  revenueKsh: number; salesCount: number;
-  pieces: number; kg: number;
-  lowStockPieces: number; lowStockKg: number; isLow: boolean;
-}
-interface Snapshot {
-  harvested: { pieces: number; kg: number; count: number };
-  distributed: { pieces: number; kg: number; count: number };
-  sold: { pieces: number; kg: number; amountKsh: number; count: number };
-  farm: { pieces: number; kg: number };
-  avgWeightKg: number;
-  today: { harvests: number; pieces: number; kg: number };
-  sources: SourceStock[];
-  byType: Record<string, { pieces: number; kg: number; units: number; harvests: number }>;
-  outlets: OutletStock[];
-  lowStock: { count: number; outlets: OutletStock[] };
-  role?: string;
-}
+type Snapshot = StockSnapshot & { role?: string };
 
 interface Msg { role: 'user' | 'bot'; content: string; }
 
-type Tab = 'harvest' | 'distribute' | 'sale';
+type Tab = 'distribute' | 'sale';
 
-const SOURCE_TYPES = [
-  { value: 'cage', label: 'Cage', placeholder: 'e.g. 3' },
-  { value: 'pond', label: 'Pond', placeholder: 'e.g. 1 or P2' },
-  { value: 'hatchery', label: 'Hatchery', placeholder: '' }
-];
 const CHANNELS = ['counter', 'wholesale', 'mobile', 'market'];
 
 const chatSuggestions = [
   'Any low stock?',
   'How much stock is on the farm?',
   'What does the Kisumu outlet have?',
-  'Record 120 pieces from pond 3'
+  'Which cages are due for harvest?'
 ];
 
 const emptySnapshot: Snapshot = {
@@ -56,23 +29,22 @@ const emptySnapshot: Snapshot = {
   avgWeightKg: 0,
   today: { harvests: 0, pieces: 0, kg: 0 },
   sources: [],
-  byType: {},
+  byType: {
+    cage: { pieces: 0, kg: 0, units: 0, harvests: 0 },
+    pond: { pieces: 0, kg: 0, units: 0, harvests: 0 },
+    hatchery: { pieces: 0, kg: 0, units: 0, harvests: 0 }
+  },
   outlets: [],
-  lowStock: { count: 0, outlets: [] }
+  lowStock: { count: 0, outlets: [] },
+  units: [],
+  harvests: []
 };
 
 export default function AdminStockPage() {
   const [snap, setSnap] = useState<Snapshot>(emptySnapshot);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<Tab>('harvest');
+  const [tab, setTab] = useState<Tab>('distribute');
   const [saving, setSaving] = useState(false);
-
-  // Harvest form
-  const [sourceType, setSourceType] = useState('cage');
-  const [sourceNumber, setSourceNumber] = useState('');
-  const [hPieces, setHPieces] = useState('');
-  const [hKg, setHKg] = useState('');
-  const [hNote, setHNote] = useState('');
 
   // Distribute form
   const [distOutlet, setDistOutlet] = useState('');
@@ -98,28 +70,31 @@ export default function AdminStockPage() {
 
   // Stockist chat
   const [messages, setMessages] = useState<Msg[]>([
-    { role: 'bot', content: "Hi - I'm the stockist agent. Ask me about farm or outlet stock, or tell me to record a harvest, a send-out, or an outlet sale." }
+    { role: 'bot', content: "Hi - I'm the stockist agent. Ask me about farm or outlet stock, or tell me to record a harvest (per cage/pond/hatchery with sizes 4, 5 or 6), a send-out, or an outlet sale." }
   ]);
   const [input, setInput] = useState('');
   const [chatting, setChatting] = useState(false);
   const chatRef = useRef<HTMLDivElement>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/admin/stock');
+      const res = await fetch('/api/admin/stock', { cache: 'no-store' });
       const data = await res.json();
       if (data.error) return toast.error(data.error);
       setSnap({ ...emptySnapshot, ...data });
-      const outs: OutletStock[] = data.outlets || [];
-      setThr(Object.fromEntries(outs.map(o => [o.id, { pieces: String(o.lowStockPieces ?? 0), kg: String(o.lowStockKg ?? 0) }])));
+      const outs: Snapshot['outlets'] = data.outlets || [];
+      setThr((prev) => Object.fromEntries(outs.map(o => [
+        o.id,
+        prev[o.id] ?? { pieces: String(o.lowStockPieces ?? 0), kg: String(o.lowStockKg ?? 0) }
+      ])));
     } catch {
       toast.error('Could not load stock');
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight;
   }, [messages, chatting]);
@@ -152,23 +127,6 @@ export default function AdminStockPage() {
       return false;
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function submitHarvest() {
-    const pieces = Number(hPieces);
-    const kg = Number(hKg);
-    if (!pieces || pieces <= 0) return toast.error('Enter the pieces counted');
-    if (!kg || kg <= 0) return toast.error('Enter the weight in kg');
-    if (sourceType !== 'hatchery' && !sourceNumber.trim())
-      return toast.error(`Enter the ${sourceType} number`);
-    const ok = await post('/api/admin/stock/harvest', {
-      sourceType, sourceNumber: sourceNumber.trim(), pieces, weightKg: kg, note: hNote || null
-    });
-    if (ok) {
-      toast.success(`Harvest recorded: ${pieces} pcs (${kg} kg)`);
-      setSourceNumber(''); setHPieces(''); setHKg(''); setHNote('');
-      load();
     }
   }
 
@@ -261,8 +219,6 @@ export default function AdminStockPage() {
     });
   }
 
-  const sourceTypeMeta = SOURCE_TYPES.find(t => t.value === sourceType);
-
   return (
     <div className="space-y-6">
       <div>
@@ -270,11 +226,10 @@ export default function AdminStockPage() {
           <Fish className="w-6 h-6 text-[var(--accent)]" /> Stock
         </h1>
         <p className="text-sm text-muted mt-1">
-          Harvest from numbered cages and ponds or the hatchery (counted in pieces and weighed in kg), send fish to outlets, and record outlet sales.
+          Per-cage, per-pond and per-hatchery harvests (stock date, expected harvest, sizes 4/5/6, pieces and quantity per kg), farm stock, outlet deliveries and outlet sales.
         </p>
       </div>
 
-      {/* Snapshot */}
       {/* Low-stock alerts */}
       {snap.lowStock.count > 0 && (
         <div className="glass-strong rounded-2xl p-5 border-l-4 border-l-amber-500 flex flex-wrap items-start gap-3">
@@ -291,7 +246,7 @@ export default function AdminStockPage() {
               ))}
             </div>
             <p className="text-xs text-muted mt-1.5">
-              Restock from farm stock or ask the stockist agent to sort it out.
+              Restock from farm stock below or ask the stockist agent to sort it out.
             </p>
           </div>
         </div>
@@ -320,13 +275,15 @@ export default function AdminStockPage() {
         </div>
       </div>
 
+      {/* Per-unit stock + harvest records (cages, ponds, hatcheries) */}
+      <FarmStockDashboard initial={snap} initialRole={snap.role} onChange={load} />
+
       <div className="grid lg:grid-cols-5 gap-6 items-start">
         <div className="lg:col-span-3 space-y-6">
-          {/* Forms */}
+          {/* Send to outlet / outlet sale forms */}
           <div className="glass-strong rounded-3xl p-6 space-y-4">
             <div className="flex flex-wrap gap-2">
               {([
-                { id: 'harvest' as Tab, label: 'Record Harvest' },
                 { id: 'distribute' as Tab, label: 'Send to Outlet' },
                 { id: 'sale' as Tab, label: 'Record Sale' }
               ]).map(t => (
@@ -342,37 +299,10 @@ export default function AdminStockPage() {
                   {t.label}
                 </button>
               ))}
+              <p className="text-[11px] text-muted self-center ml-auto">
+                Harvests are recorded above per cage / pond / hatchery.
+              </p>
             </div>
-
-            {tab === 'harvest' && (
-              <div className="space-y-3">
-                <div className="grid md:grid-cols-2 gap-3">
-                  <select className="input-glass" value={sourceType} onChange={e => setSourceType(e.target.value)}>
-                    {SOURCE_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-                  </select>
-                  {sourceType !== 'hatchery' && (
-                    <input
-                      className="input-glass"
-                      placeholder={`${sourceType === 'pond' ? 'Pond' : 'Cage'} number ${sourceTypeMeta?.placeholder || ''}`}
-                      value={sourceNumber}
-                      onChange={e => setSourceNumber(e.target.value)}
-                    />
-                  )}
-                  <input type="number" min={1} className="input-glass" placeholder="Pieces counted *"
-                    value={hPieces} onChange={e => setHPieces(e.target.value)} />
-                  <input type="number" min={1} step="0.1" className="input-glass" placeholder="Weight on the scales (kg) *"
-                    value={hKg} onChange={e => setHKg(e.target.value)} />
-                  <input className="input-glass md:col-span-2" placeholder="Note (optional - e.g. grading out)"
-                    value={hNote} onChange={e => setHNote(e.target.value)} />
-                </div>
-                <p className="text-xs text-muted">
-                  Every harvest is counted <strong>and</strong> weighed - pieces and kg are both required, whether it&apos;s a cage, a pond, or the hatchery.
-                </p>
-                <button onClick={submitHarvest} disabled={saving} className="btn-primary">
-                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowDownCircle className="w-4 h-4" />} Record Harvest
-                </button>
-              </div>
-            )}
 
             {tab === 'distribute' && (
               <div className="space-y-3">
@@ -423,57 +353,13 @@ export default function AdminStockPage() {
                 </div>
                 <p className="text-xs text-muted">
                   Sell by pieces, by kg, or both - the missing dimension is derived from the average weight. Stock can&apos;t go negative at the outlet.
+                  For counter sales that should also deduct product stock, use the <a href="/admin/pos" className="text-[var(--accent)] hover:underline">Point of Sale</a>.
                 </p>
                 <button onClick={submitSale} disabled={saving} className="btn-primary">
                   {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Store className="w-4 h-4" />} Record Sale
                 </button>
               </div>
             )}
-          </div>
-
-          {/* Balances by source */}
-          <div className="glass-strong rounded-3xl p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-semibold text-primary">Stock by Source</h2>
-              <div className="flex flex-wrap gap-2">
-                {['cage', 'pond', 'hatchery'].map(t => {
-                  const b = snap.byType[t];
-                  if (!b || !b.units) return null;
-                  return (
-                    <span key={t} className="badge !text-[10px] !py-0.5">
-                      {b.units} {t}{b.units > 1 ? (t === 'hatchery' ? '' : 's') : ''} · {b.pieces} pcs · {b.kg} kg
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-
-            {loading ? (
-              <div className="py-8 text-center"><Loader2 className="w-5 h-5 animate-spin text-[var(--accent)] mx-auto" /></div>
-            ) : snap.sources.length === 0 ? (
-              <p className="text-sm text-muted text-center py-4">
-                No harvests yet - record one above and each cage and pond will show its own balance here.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {snap.sources.map(s => (
-                  <div key={`${s.sourceType}-${s.sourceNumber}`} className="glass rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-primary">{s.label}</p>
-                      <p className="text-[11px] text-muted">{s.harvests} harvest{s.harvests === 1 ? '' : 's'} · avg {s.avgWeightKg} kg/pc</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-display text-lg font-bold text-primary">{s.pieces.toLocaleString()} pcs</p>
-                      <p className="text-xs text-secondary">{s.kg.toLocaleString()} kg</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-            <p className="text-[11px] text-muted">
-              Harvested {snap.harvested.pieces.toLocaleString()} pcs / {snap.harvested.kg.toLocaleString()} kg in total ·
-              distributed {snap.distributed.pieces.toLocaleString()} pcs / {snap.distributed.kg.toLocaleString()} kg
-            </p>
           </div>
 
           {/* Outlets */}
@@ -491,7 +377,9 @@ export default function AdminStockPage() {
               )}
             </div>
 
-            {snap.outlets.length === 0 ? (
+            {loading ? (
+              <div className="py-8 text-center"><Loader2 className="w-5 h-5 animate-spin text-[var(--accent)] mx-auto" /></div>
+            ) : snap.outlets.length === 0 ? (
               <p className="text-sm text-muted text-center py-4">No outlets yet.</p>
             ) : (
               <div className="grid md:grid-cols-2 gap-3">
@@ -521,7 +409,7 @@ export default function AdminStockPage() {
                       </p>
                       <div className="flex gap-2">
                         <button onClick={() => sendToTab('distribute', o.name)} className="btn-glass !py-1.5 !px-3 text-xs">
-                          <ArrowUpCircle className="w-3.5 h-3.5 text-green-600" /> Send Stock
+                          <ArrowDownCircle className="w-3.5 h-3.5 text-green-600" /> Send Stock
                         </button>
                         <button onClick={() => sendToTab('sale', o.name)} className="btn-glass !py-1.5 !px-3 text-xs">
                           <Store className="w-3.5 h-3.5 text-[var(--accent)]" /> Record Sale
