@@ -148,7 +148,7 @@ export default async function AdminHomePage() {
       </div>
 
       {/* Per-unit stock: cages, ponds, hatcheries + harvest CRUD */}
-      <FarmStockDashboard initial={snap} initialRole={admin.role} />
+      <FarmStockDashboard initial={snap} initialRole={admin.role} refreshOnChange />
 
       {/* Outlets overview */}
       <div className="glass-strong rounded-3xl p-6">

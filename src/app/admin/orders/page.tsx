@@ -161,7 +161,7 @@ export default function AdminOrdersPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="font-mono text-sm font-semibold text-primary">{o.orderNumber}</p>
                     {o.channel === 'pos' && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--accent)]/10 text-[var(--accent)] font-medium">POS</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--accent)]/10 text-[var(--accent)] font-medium">POS{o.salesPointName ? ` · ${o.salesPointName}` : ''}</span>
                     )}
                     {o.paymentMethod === 'credit' && o.paymentStatus !== 'paid' && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-500 font-semibold uppercase">Credit</span>

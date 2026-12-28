@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Fish, Waves, Egg, Plus, Pencil, Trash2, CalendarDays, Clock, Scale,
   AlertTriangle, CheckCircle2, Loader2, X, Search, History,
@@ -121,13 +122,17 @@ export default function FarmStockDashboard({
   initial,
   initialRole,
   onChange,
+  refreshOnChange = false,
   heading = true
 }: {
   initial?: StockSnapshot | null;
   initialRole?: string;
   onChange?: () => void;
+  /** Refresh the surrounding server-rendered page (e.g. dashboard stat cards) after a change. */
+  refreshOnChange?: boolean;
   heading?: boolean;
 }) {
+  const router = useRouter();
   const [snap, setSnap] = useState<StockView>(initial ? { ...initial } : EMPTY);
   const [role, setRole] = useState<string>(initialRole || '');
   const [loading, setLoading] = useState(!initial);
@@ -190,7 +195,8 @@ export default function FarmStockDashboard({
   const refresh = useCallback(async () => {
     await load(true);
     onChange?.();
-  }, [load, onChange]);
+    if (refreshOnChange) router.refresh();
+  }, [load, onChange, refreshOnChange, router]);
 
   async function deleteUnit(u: UnitStock) {
     if (!window.confirm(`Delete ${u.label}?${u.harvestsCount ? ` Its ${u.harvestsCount} harvest record${u.harvestsCount === 1 ? '' : 's'} will stay in the harvest history.` : ''}`)) return;
@@ -702,7 +708,16 @@ function HarvestFormModal({
   onSaved: () => void | Promise<void>;
 }) {
   const activeUnits = units.filter((u) => u.active);
-  const initialUnitId = harvest?.unitId || defaultUnit?.id || activeUnits[0]?.id || '';
+  // A harvest may reference a unit that was since retired, or a legacy row
+  // whose unitId is empty - match by type+number so editing keeps its unit.
+  const legacyUnit = harvest && !harvest.unitId
+    ? units.find((u) => u.type === harvest.sourceType && u.number === harvest.sourceNumber)
+    : undefined;
+  const currentUnit = harvest?.unitId
+    ? units.find((u) => u.id === harvest.unitId)
+    : legacyUnit;
+  const initialUnitId = currentUnit?.id || defaultUnit?.id || activeUnits[0]?.id || '';
+  const selectableUnits = currentUnit && !currentUnit.active ? [...activeUnits, currentUnit] : activeUnits;
   const [unitId, setUnitId] = useState(initialUnitId);
   const initialUnit = units.find((u) => u.id === initialUnitId);
   const [stockDate, setStockDate] = useState(
@@ -828,8 +843,8 @@ function HarvestFormModal({
               <label className="text-[11px] uppercase tracking-wider text-muted">Unit *</label>
               <select className="input-glass mt-1" value={unitId} onChange={(e) => onUnitChange(e.target.value)} required>
                 <option value="">Select cage / pond / hatchery...</option>
-                {activeUnits.map((u) => (
-                  <option key={u.id} value={u.id}>{u.label}{u.name ? ` · ${u.name}` : ''}</option>
+                {selectableUnits.map((u) => (
+                  <option key={u.id} value={u.id}>{u.label}{u.name ? ` · ${u.name}` : ''}{!u.active ? ' (inactive)' : ''}</option>
                 ))}
               </select>
             </div>
