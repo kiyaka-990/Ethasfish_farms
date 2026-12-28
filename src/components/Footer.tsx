@@ -42,6 +42,7 @@ export default function Footer() {
               <li><Link href="/shop" className="text-secondary hover:text-[var(--accent)] transition-colors">Shop</Link></li>
               <li><Link href="/services" className="text-secondary hover:text-[var(--accent)] transition-colors">Services</Link></li>
               <li><Link href="/farm" className="text-secondary hover:text-[var(--accent)] transition-colors">Our Farm</Link></li>
+              <li><Link href="/blog" className="text-secondary hover:text-[var(--accent)] transition-colors">Guides</Link></li>
               <li><Link href="/farm#nutrition" className="text-secondary hover:text-[var(--accent)] transition-colors">Nutrition</Link></li>
               <li><Link href="/track" className="text-secondary hover:text-[var(--accent)] transition-colors">Track Order</Link></li>
             </ul>

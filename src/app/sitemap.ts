@@ -1,5 +1,6 @@
 import type { MetadataRoute } from 'next';
 import { prisma } from '@/lib/prisma';
+import { getAllPosts } from '@/lib/blog';
 import { CANONICAL_ORIGIN } from '@/lib/seo';
 
 export const revalidate = 3600;
@@ -18,6 +19,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   } catch {
     // Fall back to build/request timestamp if database is unreachable during build
   }
+
+  const posts = getAllPosts();
+  const latestPostUpdate = posts.reduce<Date | null>((latest, post) => {
+    const date = new Date(`${post.dateModified}T00:00:00.000Z`);
+    return !latest || date > latest ? date : latest;
+  }, null);
 
   return [
     {
@@ -50,6 +57,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: 'monthly',
       priority: 0.75
     },
+    {
+      url: `${CANONICAL_ORIGIN}/blog`,
+      lastModified: latestPostUpdate ?? now,
+      changeFrequency: 'weekly',
+      priority: 0.85
+    },
+    ...posts.map((post) => ({
+      url: `${CANONICAL_ORIGIN}/blog/${post.slug}`,
+      lastModified: new Date(`${post.dateModified}T00:00:00.000Z`),
+      changeFrequency: 'monthly' as const,
+      priority: 0.8
+    })),
     {
       url: `${CANONICAL_ORIGIN}/track`,
       lastModified: now,

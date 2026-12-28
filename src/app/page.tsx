@@ -4,6 +4,8 @@ import { ArrowRight, Fish, Leaf, Award, Truck, Shield, Sparkles, GraduationCap, 
 import { prisma } from '@/lib/prisma';
 import { getSiteContent } from '@/lib/content';
 import ProductCard from '@/components/ProductCard';
+import BlogCard from '@/components/BlogCard';
+import { getAllPosts } from '@/lib/blog';
 import HeroCarousel, { DEFAULT_HERO_SLIDES } from '@/components/HeroCarousel';
 import Reveal from '@/components/Reveal';
 import NewsletterSignup from '@/components/NewsletterSignup';
@@ -37,6 +39,7 @@ export default async function HomePage() {
     getProducts().catch(() => []),
     getSiteContent('home.hero', { slides: DEFAULT_HERO_SLIDES })
   ]);
+  const guides = getAllPosts().slice(0, 3);
 
   return (
     <div className="relative">
@@ -157,6 +160,31 @@ export default async function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* GUIDES */}
+      {guides.length > 0 && (
+        <section className="px-4 py-24" id="guides">
+          <div className="max-w-7xl mx-auto">
+            <Reveal>
+              <div className="text-center mb-16">
+                <span className="section-label">Guides &amp; Insights</span>
+                <h2 className="section-title mb-4">Tilapia &amp; fish farming <span className="gradient-text">guides for Kenya</span></h2>
+                <p className="text-secondary max-w-xl mx-auto">Real prices, fingerling buying tips and practical aquaculture advice from our farm in Kisumu.</p>
+              </div>
+            </Reveal>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {guides.map((post, i) => (
+                <Reveal key={post.slug} delay={i * 80}>
+                  <BlogCard post={post} />
+                </Reveal>
+              ))}
+            </div>
+            <div className="text-center mt-12">
+              <Link href="/blog" className="btn-glass">Read all guides <ArrowRight className="w-4 h-4" /></Link>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* STAY UPDATED */}
       <section className="px-4 py-24">

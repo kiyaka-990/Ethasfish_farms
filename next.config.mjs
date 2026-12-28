@@ -1,6 +1,16 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Guides are plain Markdown files in content/blog read with fs at build /
+  // request time. Make sure they are traced into the serverless bundles of the
+  // routes that read them (home page, /blog, article pages, sitemap, OG images).
+  outputFileTracingIncludes: {
+    '/': ['./content/blog/**/*'],
+    '/blog': ['./content/blog/**/*'],
+    '/blog/[slug]': ['./content/blog/**/*'],
+    '/blog/[slug]/opengraph-image': ['./content/blog/**/*'],
+    '/sitemap.xml': ['./content/blog/**/*']
+  },
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'images.unsplash.com' },
