@@ -43,9 +43,20 @@ export async function proxy(req: NextRequest, event: NextFetchEvent) {
 }
 
 export const config = {
+  // Run Clerk ONLY on auth-protected routes. Public pages (/, /shop, /services,
+  // /farm, /contact, /track) and public APIs must bypass the middleware:
+  // while the app uses a Clerk *development* instance (pk_test_...), every
+  // HTML request without a dev-browser cookie gets a 307 handshake redirect
+  // loop to *.clerk.accounts.dev whose response carries
+  // `X-Robots-Tag: noindex, nofollow`. Crawlers don't keep cookies, so
+  // Googlebot/Bingbot/AI crawlers were stuck in that loop and Google reported
+  // "Excluded by 'noindex' tag" instead of seeing the index,follow page.
   matcher: [
-    '/((?!_next|robots\\.txt|sitemap\\.xml|llms\\.txt|opengraph-image|twitter-image|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest|xml|txt)).*)',
-    '/(api|trpc)(.*)'
+    '/admin(.*)',
+    '/account(.*)',
+    '/driver(.*)',
+    '/api/admin(.*)',
+    '/api/driver(.*)'
   ]
 };
 
