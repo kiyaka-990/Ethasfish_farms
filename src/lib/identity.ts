@@ -36,10 +36,13 @@ export async function getStaffSession(): Promise<StaffSession | null> {
   let staff = await prisma.staffProfile.findUnique({ where: { clerkUserId: userId } });
   if (!staff) {
     const user = await currentUser();
-    const email = user?.emailAddresses?.[0]?.emailAddress?.toLowerCase();
+    const primary = user?.emailAddresses?.find((e) => e.id === user?.primaryEmailAddressId) ?? user?.emailAddresses?.[0];
+    const email = primary?.emailAddress?.trim().toLowerCase();
     if (!email) return null;
     // Link to a pre-provisioned-by-email row (invited via Admin > Staff).
-    const invited = await prisma.staffProfile.findFirst({ where: { email, clerkUserId: { startsWith: 'pending:' } } });
+    const invited = await prisma.staffProfile.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' }, clerkUserId: { startsWith: 'pending:' } }
+    });
     if (!invited) return null;
     staff = await prisma.staffProfile.update({
       where: { id: invited.id },
