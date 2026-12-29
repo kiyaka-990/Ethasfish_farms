@@ -67,11 +67,16 @@ export const metadata: Metadata = {
     }
   },
   icons: {
+    // Google Search ignores SVG favicons and looks for ICO/PNG at least 48x48,
+    // plus a crawlable /favicon.ico at the root.
     icon: [
-      { url: '/favicon.svg', type: 'image/svg+xml' },
-      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' }
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/icon-48.png', type: 'image/png', sizes: '48x48' },
+      { url: '/icon-96.png', type: 'image/png', sizes: '96x96' },
+      { url: '/icon-192.png', type: 'image/png', sizes: '192x192' }
     ],
-    apple: '/apple-touch-icon.png'
+    shortcut: '/favicon.ico',
+    apple: [{ url: '/apple-touch-icon.png', type: 'image/png', sizes: '180x180' }]
   },
   manifest: '/site.webmanifest',
   openGraph: {
