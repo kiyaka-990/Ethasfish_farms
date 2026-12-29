@@ -91,7 +91,7 @@ export default function CartDrawer() {
               <Link href="/order" onClick={close} className="btn-primary w-full">
                 Checkout · Pay with M-Pesa
               </Link>
-              <p className="text-center text-[11px] text-muted">Secure payment via M-Pesa STK push</p>
+              <p className="text-center text-[11px] text-muted">Secure payment via M-Pesa Paybill 4998292</p>
             </div>
           )}
         </div>

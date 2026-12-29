@@ -13,6 +13,8 @@ interface ReceiptPayload {
   deliveryFee: number;
   total: number;
   mpesaRef?: string | null;
+  mpesaPaybill?: string | null;
+  mpesaAccount?: string | null;
   salesPointName?: string | null;
   servedAt?: string;
   vatRate?: number;
@@ -41,6 +43,8 @@ export function buildReceiptText(p: ReceiptPayload): string {
     p.status === 'credit' && p.dueDate ? `Pay by :: ${new Date(p.dueDate).toLocaleDateString('en-GB')}` : null,
     p.salesPointName ? `Selling point :: ${p.salesPointName}` : null,
     p.servedAt ? `Served by :: ${p.servedAt}` : null,
+    p.mpesaPaybill ? `M-Pesa Paybill :: ${p.mpesaPaybill}` : null,
+    p.mpesaAccount ? `M-Pesa Account :: ${p.mpesaAccount}` : null,
     p.mpesaRef ? `M-Pesa Ref :: ${p.mpesaRef}` : null,
     ``,
     `Items ::`,
@@ -53,7 +57,9 @@ export function buildReceiptText(p: ReceiptPayload): string {
     p.kraPin ? `KRA PIN :: ${p.kraPin}` : null,
     ``,
     `All transactions are done in real-time.`,
-    `Always pay through the official Ethasfish till number.`,
+    p.mpesaPaybill
+      ? `Always pay through the official Ethasfish M-Pesa Paybill ${p.mpesaPaybill}.`
+      : `Always pay through the official Ethasfish M-Pesa Paybill.`,
     ``,
     `Thank you for your order! 🐟`,
     `Track: ${process.env.NEXT_PUBLIC_SITE_URL || 'https://www.ethasfishfarms.com'}/track?order=${p.orderNumber}`
@@ -126,6 +132,8 @@ export async function sendEmailReceipt(p: ReceiptPayload, email: string): Promis
             <tr><td style="color:#5B7190;">Order</td><td><code>${p.orderNumber}</code></td></tr>
             <tr><td style="color:#5B7190;">Date</td><td>${new Date().toLocaleString('en-GB')}</td></tr>
             <tr><td style="color:#5B7190;">Status</td><td><strong style="color:#1C6EA8;">${p.status.toUpperCase()}</strong></td></tr>
+            ${p.mpesaPaybill ? `<tr><td style="color:#5B7190;">M-Pesa Paybill</td><td><code>${p.mpesaPaybill}</code></td></tr>` : ''}
+            ${p.mpesaAccount ? `<tr><td style="color:#5B7190;">M-Pesa Account</td><td><code>${p.mpesaAccount}</code></td></tr>` : ''}
             ${p.mpesaRef ? `<tr><td style="color:#5B7190;">M-Pesa Ref</td><td><code>${p.mpesaRef}</code></td></tr>` : ''}
           </table>
           <hr style="border:none;border-top:1px solid #d4ede4;margin:16px 0;">
@@ -136,7 +144,7 @@ export async function sendEmailReceipt(p: ReceiptPayload, email: string): Promis
           <div style="display:flex;justify-content:space-between;font-size:14px;color:#5B7190;"><span>Delivery</span><span>${fmtKsh(p.deliveryFee)}</span></div>
           <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:18px;font-weight:bold;color:#1C6EA8;"><span>Grand Total</span><span>${fmtKsh(p.total)}</span></div>
         </div>
-        <p style="margin-top:16px;font-size:12px;color:#5B7190;text-align:center;">All transactions are done in real-time. Always pay through our official till number.</p>
+        <p style="margin-top:16px;font-size:12px;color:#5B7190;text-align:center;">All transactions are done in real-time. Always pay through our official M-Pesa Paybill${p.mpesaPaybill ? ` ${p.mpesaPaybill}` : ''}.</p>
         <p style="margin-top:8px;font-size:12px;color:#5B7190;text-align:center;"><a href="${process.env.NEXT_PUBLIC_SITE_URL || 'https://www.ethasfishfarms.com'}/track?order=${p.orderNumber}" style="color:#1C6EA8;">Track your order →</a></p>
       </div>
     `;

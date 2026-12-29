@@ -312,13 +312,13 @@ async function replyFor(intent: string, data: any, ctx: BotContext, bestFaq: { f
     case 'careers':
       return { text: 'We occasionally hire for farm operations and sales. Send your CV and interest via WhatsApp or email and we\'ll keep it on file for openings.', intent };
     case 'order':
-      return { text: 'Easy! On our website, browse the *Shop*, add fish to your cart, then checkout. You\'ll fill delivery details and pay via M-Pesa. Or share your name and phone number here and our team will call you to take the order directly.', intent };
+      return { text: 'Easy! On our website, browse the *Shop*, add fish to your cart, then checkout. You\'ll fill delivery details and pay via *M-Pesa Paybill 4998292* (we send an STK push to your phone, or you can pay manually using your order number as the account). Or share your name and phone number here and our team will call you to take the order directly.', intent };
     case 'delivery':
       return { text: 'We deliver across Kisumu County. Delivery fee is KSh 200. For other locations or bulk orders, message us on WhatsApp.', intent };
     case 'payment':
-      return { text: 'We accept *M-Pesa*. After checkout, you\'ll get an STK push prompt — enter your M-Pesa PIN and you\'re done. Payment is required before delivery.', intent };
+      return { text: 'We accept *M-Pesa* via Paybill *4998292*. After checkout, you\'ll get an STK push prompt — enter your M-Pesa PIN and you\'re done. Or pay manually: M-Pesa → Lipa na M-Pesa → Pay Bill → Business No. 4998292 → Account No. = your order number (EF-XXXX-XXXX) → Amount → PIN. Payment is required before delivery.', intent };
     case 'payment_issue':
-      return { text: 'Sorry about that! If the STK push didn\'t arrive: check you have no pending M-Pesa prompts, that your phone has signal, and try again from the checkout page. Still stuck? Message us on WhatsApp with your order number and we\'ll sort it out manually.', intent };
+      return { text: 'Sorry about that! If the STK push didn\'t arrive, you can pay manually via M-Pesa Paybill *4998292*, using your order number (EF-XXXX-XXXX) as the account number. Check you have no pending M-Pesa prompts and that your phone has signal, or try again from the checkout page. Still stuck? Message us on WhatsApp with your order number and we\'ll sort it out.', intent };
     case 'track':
       return { text: 'You can track your order on the *Track Order* page. Just enter your order number (you got it after checkout).', intent };
     case 'location':

@@ -54,7 +54,7 @@ Ordering is simple:
 
 1. Visit our shop at [www.ethasfishfarms.com/shop](https://www.ethasfishfarms.com/shop) and choose whole tilapia or fillets.
 2. Add the quantity you want to your cart — prices update per kilogram.
-3. Enter your delivery details and pay via **M-Pesa** (STK push to your phone).
+3. Enter your delivery details and pay via **M-Pesa Paybill 4998292** (approve the STK push sent to your phone, or pay manually via Lipa na M-Pesa → Pay Bill → Business No. 4998292 with your order number as the account number).
 4. We harvest, clean and pack on the day of dispatch. Track your order at [www.ethasfishfarms.com/track](https://www.ethasfishfarms.com/track).
 
 You can also order fingerlings and floating fish feeds in the same shop, or send us a message on WhatsApp at **+254 712 696427** if you need help.

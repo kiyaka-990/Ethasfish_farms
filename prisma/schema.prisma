@@ -120,6 +120,8 @@ model Order {
   salesPointName  String?          // POS only: display name, e.g. "Farm – Othany", "Kisumu"
   mpesaRef        String?
   mpesaCheckoutId String?
+  mpesaPaybill    String?          // M-Pesa Paybill the customer paid to (farm 4998292 by default, or the outlet's Paybill at POS)
+  mpesaAccount    String?          // Paybill account/reference: online order number, or the POS payment reference shown to the customer
   items           OrderItem[]
   payments        Payment[]
   invoices        Invoice[]
@@ -393,6 +395,7 @@ model Outlet {
   active         Boolean             @default(true)
   lowStockPieces Int                 @default(30) // alert when in-stock pieces fall to/below this (0 = that alert off)
   lowStockKg     Float               @default(15) // alert when in-stock kg fall to/below this (0 = that alert off)
+  mpesaPaybill   String?             // Paybill number customers pay to when buying at this outlet (null = not configured yet)
   distributions  StockDistribution[]
   sales          OutletSale[]
   createdAt      DateTime            @default(now())
@@ -570,6 +573,7 @@ model BusinessSettings {
   id        String   @id @default("singleton")
   vatRate   Int      @default(0) // percent, e.g. 16. 0 = not VAT-registered yet.
   kraPin    String? // shown on receipts once VAT-registered
+  farmMpesaPaybill String? // Paybill for the farm (online checkout + farm-gate POS); blank = default 4998292
   farmAlertPhones String? // comma-separated 254... numbers that get WhatsApp'd when a warning/critical farm alert fires
   updatedAt DateTime @updatedAt
 }

@@ -23,8 +23,14 @@ export async function getMpesaToken(): Promise<string> {
 export interface STKPushParams {
   phone: string;       // 2547XXXXXXXX
   amount: number;
-  reference: string;
+  reference: string;   // Paybill account reference (order number)
   description: string;
+  /**
+   * Paybill / shortcode to charge. Defaults to MPESA_SHORTCODE. The
+   * MPESA_PASSKEY must belong to this shortcode - callers should only pass a
+   * different shortcode when the passkey env is configured for it.
+   */
+  shortcode?: string;
 }
 
 export interface STKPushResponse {
@@ -45,7 +51,7 @@ function normalizePhone(phone: string): string {
 }
 
 export async function stkPush(params: STKPushParams): Promise<STKPushResponse> {
-  const shortcode = process.env.MPESA_SHORTCODE!;
+  const shortcode = (params.shortcode || process.env.MPESA_SHORTCODE || '').trim();
   const passkey = process.env.MPESA_PASSKEY!;
   const callbackSecret = process.env.MPESA_CALLBACK_SECRET!;
   if (!shortcode || !passkey || !process.env.MPESA_CALLBACK_URL || !callbackSecret) throw new Error('M-Pesa env vars missing');

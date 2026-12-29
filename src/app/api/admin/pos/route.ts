@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
   try {
     const staff = await requireStaff();
     const body = await req.json();
-    const { items, paymentMethod, cashReceived, mpesaRef, customerName, customerPhone, dueDate, locationKey, location } = body;
+    const { items, paymentMethod, cashReceived, mpesaRef, mpesaAccount, customerName, customerPhone, dueDate, locationKey, location } = body;
 
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ error: 'Cart is empty' }, { status: 400 });
@@ -84,6 +84,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Pick the selling point (farm or an active outlet) before charging.' }, { status: 400 });
     }
     const salesPoint = resolvedLocation.location;
+
+    // M-Pesa sales are Paybill payments: the customer pays the Paybill for
+    // this selling point (farm 4998292, or the outlet's own Paybill) using
+    // the account reference shown at the till. The Paybill is always resolved
+    // server-side from the selling point, never trusted from the client.
+    const paybill = salesPoint.paybill;
+    let cleanMpesaAccount: string | null = null;
+    if (paymentMethod === 'mpesa') {
+      if (!paybill) {
+        return NextResponse.json({
+          error: `No M-Pesa Paybill is set for ${salesPoint.name}. An admin can add it in Admin → Settings.`
+        }, { status: 400 });
+      }
+      if (mpesaAccount !== undefined && mpesaAccount !== null) {
+        if (typeof mpesaAccount !== 'string') {
+          return NextResponse.json({ error: 'Invalid M-Pesa account reference' }, { status: 400 });
+        }
+        cleanMpesaAccount = mpesaAccount.trim().toUpperCase();
+        if (cleanMpesaAccount && !/^[A-Z0-9][A-Z0-9._-]{1,19}$/.test(cleanMpesaAccount)) {
+          return NextResponse.json({ error: 'M-Pesa account reference must be 2-20 letters, digits, dots, dashes or underscores' }, { status: 400 });
+        }
+        if (!cleanMpesaAccount) cleanMpesaAccount = null;
+      }
+    }
 
     // Credit sales must be attributable to a real person with a deadline,
     // otherwise there's no way to chase the money later.
@@ -188,10 +212,15 @@ export async function POST(req: NextRequest) {
     const { vatRate } = taxSettings;
     const vatAmount = vatPortion(subtotal, vatRate);
 
+    const orderNumber = generateOrderNumber();
+    const mpesaAccountUsed = paymentMethod === 'mpesa'
+      ? (cleanMpesaAccount || normalPhone || orderNumber)
+      : null;
+
     const order = await prisma.$transaction(async (tx) => {
       const created = await tx.order.create({
         data: {
-          orderNumber: generateOrderNumber(),
+          orderNumber,
           customerName: customerName?.trim() || 'Walk-in Customer',
           customerPhone: normalPhone || '',
           deliveryAddress: `In-store pickup (POS - ${salesPoint.name})`,
@@ -207,6 +236,8 @@ export async function POST(req: NextRequest) {
           paymentStatus: paymentMethod === 'credit' ? 'unpaid' : 'paid',
           paymentMethod,
           mpesaRef: paymentMethod === 'mpesa' ? mpesaRef.trim() : null,
+          mpesaPaybill: paymentMethod === 'mpesa' ? paybill : null,
+          mpesaAccount: mpesaAccountUsed,
           dueDate: dueDateObj,
           items: { create: orderItemData },
           // No Payment row for credit - nothing has been received yet.
@@ -263,6 +294,8 @@ export async function POST(req: NextRequest) {
       deliveryFee: 0,
       total: order.total,
       mpesaRef: order.mpesaRef,
+      mpesaPaybill: order.mpesaPaybill,
+      mpesaAccount: order.mpesaAccount,
       servedAt: staff.name,
       vatRate: order.vatRate,
       vatAmount: order.vatAmount,

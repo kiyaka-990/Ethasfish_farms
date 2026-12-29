@@ -2,11 +2,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Plus, Minus, X, Loader2, Banknote, Smartphone, Printer, ReceiptText,
-  ShoppingCart, Clock, MapPin, Pencil, Save, Store, Fish
+  ShoppingCart, Clock, MapPin, Pencil, Save, Store, Fish, Copy
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { fmtKsh } from '@/lib/utils';
 import { printIsolated } from '@/lib/print';
+import { newPosPaybillAccount } from '@/lib/paybill';
 import PosAssistant from './PosAssistant';
 import InstallPosButton from './InstallPosButton';
 
@@ -16,7 +17,7 @@ interface Variant {
   stock: number; active: boolean;
 }
 interface Product { id: string; name: string; type: string; imageUrl?: string | null; active: boolean; variants: Variant[]; }
-interface PosLocation { key: string; name: string; kind: 'farm' | 'outlet'; subtitle: string; }
+interface PosLocation { key: string; name: string; kind: 'farm' | 'outlet'; subtitle: string; paybill: string | null; }
 interface CartLine { variantId: string; productId: string; productName: string; variantLabel: string; unitPrice: number; quantity: number; maxStock: number; }
 
 const QUICK_CASH = [500, 1000, 2000, 5000];
@@ -36,6 +37,7 @@ export default function PosClient() {
   const [method, setMethod] = useState<'cash' | 'mpesa' | 'credit'>('cash');
   const [cashReceived, setCashReceived] = useState('');
   const [mpesaRef, setMpesaRef] = useState('');
+  const [mpesaAccount, setMpesaAccount] = useState('');
   const [showCustomer, setShowCustomer] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -173,12 +175,30 @@ export default function PosClient() {
     setCart(prev => prev.filter(l => l.variantId !== variantId));
   }
 
+  function chooseMethod(next: 'cash' | 'mpesa' | 'credit') {
+    setMethod(next);
+    if (next === 'credit') setShowCustomer(true);
+    // Each M-Pesa sale gets a fresh account/reference the customer types
+    // into their M-Pesa Paybill menu; it's shown on the till screen and
+    // stored on the order so the Paybill statement line can be matched.
+    if (next === 'mpesa' && !mpesaAccount) setMpesaAccount(newPosPaybillAccount());
+  }
+
+  function copyPaybill() {
+    if (!location?.paybill) return;
+    try {
+      navigator.clipboard?.writeText(location.paybill);
+      toast.success('Paybill number copied');
+    } catch { /* clipboard unavailable - number is already on screen */ }
+  }
+
   function resetSale() {
     setCart([]);
     setCheckoutOpen(false);
     setMethod('cash');
     setCashReceived('');
     setMpesaRef('');
+    setMpesaAccount('');
     setShowCustomer(false);
     setCustomerName('');
     setCustomerPhone('');
@@ -189,7 +209,13 @@ export default function PosClient() {
   async function completeSale() {
     if (cart.length === 0) return;
     if (!location) return toast.error('Pick a selling point first');
-    if (method === 'mpesa' && !mpesaRef.trim()) return toast.error('Enter the M-Pesa reference code');
+    let mpesaAccountForSale: string | undefined;
+    if (method === 'mpesa') {
+      if (!location.paybill) return toast.error(`No M-Pesa Paybill is set for ${location.name}. Add one in Admin → Settings.`);
+      if (!mpesaRef.trim()) return toast.error('Enter the M-Pesa confirmation code');
+      mpesaAccountForSale = mpesaAccount || newPosPaybillAccount();
+      if (!mpesaAccount) setMpesaAccount(mpesaAccountForSale);
+    }
     if (cashShort) return toast.error('Cash received is less than the total');
     if (method === 'credit') {
       if (!customerName.trim() || !customerPhone.trim()) return toast.error('Credit sales need the customer name and phone');
@@ -207,6 +233,7 @@ export default function PosClient() {
           paymentMethod: method,
           cashReceived: method === 'cash' ? Number(cashReceived) : undefined,
           mpesaRef: method === 'mpesa' ? mpesaRef.trim() : undefined,
+          mpesaAccount: method === 'mpesa' ? mpesaAccountForSale : undefined,
           customerName: customerName.trim() || undefined,
           customerPhone: customerPhone.trim() || undefined,
           dueDate: method === 'credit' ? dueDate : undefined
@@ -343,7 +370,8 @@ export default function PosClient() {
             {location.kind === 'farm'
               ? 'Farm gate prices (default catalog price - e.g. whole tilapia KSh 380/kg).'
               : 'Outlet prices (whole tilapia defaults to KSh 400/kg; other items use their catalog price unless overridden).'}
-            {' '}Prices are applied on the server when you charge.
+            {' '}Prices are applied on the server when you charge.{' '}
+            <span className="whitespace-nowrap">M-Pesa Paybill: <strong className="font-mono text-secondary">{location.paybill || 'not set'}</strong>.</span>
           </p>
         )}
       </div>
@@ -432,13 +460,13 @@ export default function PosClient() {
             {location && <p className="text-[11px] text-muted mb-4">Selling point: <span className="text-secondary font-medium">{location.name}</span></p>}
 
             <div className="flex gap-2 mb-4">
-              <button onClick={() => setMethod('cash')} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium border transition-colors ${method === 'cash' ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]' : 'border-[var(--border-color)] text-secondary'}`}>
+              <button onClick={() => chooseMethod('cash')} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium border transition-colors ${method === 'cash' ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]' : 'border-[var(--border-color)] text-secondary'}`}>
                 <Banknote className="w-4 h-4" /> Cash
               </button>
-              <button onClick={() => setMethod('mpesa')} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium border transition-colors ${method === 'mpesa' ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]' : 'border-[var(--border-color)] text-secondary'}`}>
+              <button onClick={() => chooseMethod('mpesa')} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium border transition-colors ${method === 'mpesa' ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]' : 'border-[var(--border-color)] text-secondary'}`}>
                 <Smartphone className="w-4 h-4" /> M-Pesa
               </button>
-              <button onClick={() => { setMethod('credit'); setShowCustomer(true); }} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium border transition-colors ${method === 'credit' ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]' : 'border-[var(--border-color)] text-secondary'}`}>
+              <button onClick={() => chooseMethod('credit')} className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium border transition-colors ${method === 'credit' ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]' : 'border-[var(--border-color)] text-secondary'}`}>
                 <Clock className="w-4 h-4" /> Credit
               </button>
             </div>
@@ -473,14 +501,52 @@ export default function PosClient() {
                 )}
               </div>
             ) : method === 'mpesa' ? (
-              <div className="mb-4">
-                <input
-                  value={mpesaRef}
-                  onChange={e => setMpesaRef(e.target.value.toUpperCase())}
-                  placeholder="M-Pesa reference e.g. QFT7XXXXX"
-                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-transparent text-primary outline-none focus:border-[var(--accent)]"
-                />
-                <p className="text-[11px] text-muted mt-1.5">Ask the customer to show the confirmation SMS from paying your till, then enter the reference code here.</p>
+              <div className="mb-4 space-y-3">
+                {location?.paybill ? (
+                  <>
+                    <div className="rounded-xl border border-[var(--accent)]/30 bg-[var(--accent)]/5 p-3.5 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-[10px] uppercase tracking-wider text-muted">M-Pesa Paybill · {location.name}</p>
+                          <p className="font-mono font-bold text-2xl text-primary tracking-wider">{location.paybill}</p>
+                        </div>
+                        <button type="button" onClick={copyPaybill} className="btn-glass !py-1.5 !px-2.5 text-[11px]" title="Copy Paybill number">
+                          <Copy className="w-3.5 h-3.5" /> Copy
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div className="rounded-lg bg-[var(--surface)] px-2.5 py-2">
+                          <p className="text-[10px] uppercase tracking-wider text-muted">Account No.</p>
+                          <p className="font-mono font-semibold text-primary">{mpesaAccount || '—'}</p>
+                        </div>
+                        <div className="rounded-lg bg-[var(--surface)] px-2.5 py-2">
+                          <p className="text-[10px] uppercase tracking-wider text-muted">Amount</p>
+                          <p className="font-semibold text-primary">{fmtKsh(total)}</p>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-secondary leading-relaxed">
+                        Customer: <strong>M-Pesa → Lipa na M-Pesa → Pay Bill</strong>, Business No.{' '}
+                        <strong className="font-mono">{location.paybill}</strong>, Account No.{' '}
+                        <strong className="font-mono">{mpesaAccount || '—'}</strong>, Amount <strong>{fmtKsh(total)}</strong>, then enter their M-Pesa PIN.
+                      </p>
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">M-Pesa confirmation code *</label>
+                      <input
+                        value={mpesaRef}
+                        onChange={e => setMpesaRef(e.target.value.toUpperCase())}
+                        placeholder="e.g. QFT7XXXXX"
+                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-transparent text-primary outline-none focus:border-[var(--accent)]"
+                      />
+                      <p className="text-[11px] text-muted mt-1.5">Ask the customer to show the M-Pesa confirmation SMS for this Paybill, then enter the code here.</p>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-[12px] text-secondary leading-relaxed">
+                    <p className="font-semibold text-amber-600 mb-1">No Paybill set for {location?.name}</p>
+                    <p>An admin needs to add this outlet&apos;s M-Pesa Paybill in <strong>Admin → Settings</strong> before M-Pesa payments can be taken here. Cash and Credit sales still work.</p>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="mb-4">
@@ -507,7 +573,7 @@ export default function PosClient() {
 
             <button
               onClick={completeSale}
-              disabled={submitting || !location || (method === 'cash' && cashShort) || (method === 'mpesa' && !mpesaRef.trim()) || (method === 'credit' && (!customerName.trim() || !customerPhone.trim() || !dueDate))}
+              disabled={submitting || !location || (method === 'cash' && cashShort) || (method === 'mpesa' && (!location.paybill || !mpesaRef.trim())) || (method === 'credit' && (!customerName.trim() || !customerPhone.trim() || !dueDate))}
               className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-br from-[var(--accent-light)] to-[var(--accent)] disabled:opacity-40 flex items-center justify-center gap-2"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ReceiptText className="w-4 h-4" />}

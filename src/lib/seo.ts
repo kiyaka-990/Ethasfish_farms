@@ -572,7 +572,7 @@ export const HOME_FAQS: FaqItem[] = [
   {
     question: 'Where can I buy fresh Lake Victoria Nile tilapia online in Kenya?',
     answer:
-      'You can order fresh, hormone-free Lake Victoria Nile tilapia directly online at www.ethasfishfarms.com/shop and pay securely via M-Pesa STK push. Ethasfish Farms harvests gutted whole tilapia and boneless fillets from our offshore cages in Othany East, Seme, Kisumu County, with same-day delivery across Kisumu and coordinated supply to Kakamega, Western Kenya, and Nairobi.'
+      'You can order fresh, hormone-free Lake Victoria Nile tilapia directly online at www.ethasfishfarms.com/shop and pay securely via M-Pesa Paybill 4998292 (STK push or manual Paybill with your order number as the account). Ethasfish Farms harvests gutted whole tilapia and boneless fillets from our offshore cages in Othany East, Seme, Kisumu County, with same-day delivery across Kisumu and coordinated supply to Kakamega, Western Kenya, and Nairobi.'
   },
   {
     question: 'Does Ethasfish Farms supply fresh Lake Victoria tilapia in Nairobi and Kisumu?',
@@ -597,7 +597,7 @@ export const HOME_FAQS: FaqItem[] = [
   {
     question: 'How does M-Pesa payment and delivery work for online fish orders?',
     answer:
-      'Add your preferred whole tilapia, fillets, fingerlings, or fish feed bags to your cart, enter your delivery address and M-Pesa phone number at checkout, and approve the STK push prompt on your phone. Once confirmed, you receive an instant WhatsApp/SMS receipt and can track delivery live on our Track Order page.'
+      'Add your preferred whole tilapia, fillets, fingerlings, or fish feed bags to your cart, enter your delivery address and M-Pesa phone number at checkout, and pay via M-Pesa Paybill 4998292. You can approve the STK push prompt on your phone, or pay manually via M-Pesa → Lipa na M-Pesa → Pay Bill → Business No. 4998292 → Account No. = your order number (EF-XXXX-XXXX). Once confirmed, you receive an instant WhatsApp/SMS receipt and can track delivery live on our Track Order page.'
   }
 ];
 

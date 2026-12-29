@@ -50,7 +50,8 @@ export async function POST(req: NextRequest) {
       ]);
 
       // Send receipt - via WhatsApp + SMS + Email (best-effort, non-blocking)
-      const { kraPin } = await getTaxSettings();
+      const settings = await getTaxSettings();
+      const { kraPin } = settings;
       dispatchReceipt({
         customerName: order.customerName,
         customerPhone: order.customerPhone,
@@ -66,6 +67,8 @@ export async function POST(req: NextRequest) {
         deliveryFee: order.deliveryFee,
         total: order.total,
         mpesaRef: refStr,
+        mpesaPaybill: order.mpesaPaybill,
+        mpesaAccount: order.mpesaAccount || order.orderNumber,
         servedAt: order.deliveryAddress,
         vatRate: order.vatRate,
         vatAmount: order.vatAmount,

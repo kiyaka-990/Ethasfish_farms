@@ -12,6 +12,8 @@
 import { prisma } from './prisma';
 import { logActivity } from './audit';
 import { ensureDefaultOutlets, type StockActor } from './stock';
+import { getTaxSettings } from './settings';
+import { farmPaybillFromSettings, normalizePaybill } from './paybill';
 
 export const FARM_LOCATION_KEY = 'farm';
 export const FARM_LOCATION_NAME = 'Farm (Othany)';
@@ -22,6 +24,8 @@ export interface PosLocation {
   name: string;
   kind: 'farm' | 'outlet';
   subtitle: string;
+  /** M-Pesa Paybill customers pay to at this selling point. Null = outlet not configured yet. */
+  paybill: string | null;
 }
 
 export interface PosVariant {
@@ -54,21 +58,23 @@ export interface PosCatalog {
   products: PosProduct[];
 }
 
-function farmLocation(): PosLocation {
+function farmLocation(paybill: string): PosLocation {
   return {
     key: FARM_LOCATION_KEY,
     name: FARM_LOCATION_NAME,
     kind: 'farm',
-    subtitle: 'Farm gate · Othany East'
+    subtitle: 'Farm gate · Othany East',
+    paybill
   };
 }
 
-function outletLocation(outlet: { id: string; name: string }): PosLocation {
+function outletLocation(outlet: { id: string; name: string; mpesaPaybill?: string | null }): PosLocation {
   return {
     key: outlet.id,
     name: outlet.name,
     kind: 'outlet',
-    subtitle: `${outlet.name} outlet`
+    subtitle: `${outlet.name} outlet`,
+    paybill: normalizePaybill(outlet.mpesaPaybill)
   };
 }
 
@@ -85,8 +91,11 @@ export function effectivePosPrice(
 
 export async function getPosLocations(): Promise<PosLocation[]> {
   await ensureDefaultOutlets();
-  const outlets = await prisma.outlet.findMany({ where: { active: true }, orderBy: { name: 'asc' } });
-  return [farmLocation(), ...outlets.map(outletLocation)];
+  const [outlets, settings] = await Promise.all([
+    prisma.outlet.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
+    getTaxSettings()
+  ]);
+  return [farmLocation(farmPaybillFromSettings(settings)), ...outlets.map(outletLocation)];
 }
 
 /**
@@ -96,7 +105,8 @@ export async function getPosLocations(): Promise<PosLocation[]> {
 export async function resolvePosLocation(key?: string | null): Promise<{ location: PosLocation; outletId: string | null } | null> {
   const raw = (key ?? '').trim();
   if (!raw || raw.toLowerCase() === FARM_LOCATION_KEY || raw.toLowerCase() === 'farm gate') {
-    return { location: farmLocation(), outletId: null };
+    const settings = await getTaxSettings();
+    return { location: farmLocation(farmPaybillFromSettings(settings)), outletId: null };
   }
   await ensureDefaultOutlets();
   const outlet = await prisma.outlet.findFirst({

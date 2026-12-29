@@ -2,7 +2,7 @@
 
 **Live Website:** [https://www.ethasfishfarms.com/](https://www.ethasfishfarms.com/) · [Online Shop](https://www.ethasfishfarms.com/shop) · [Aquaculture Services](https://www.ethasfishfarms.com/services) · [Our Farm](https://www.ethasfishfarms.com/farm) · [Contact](https://www.ethasfishfarms.com/contact)
 
-**Ethasfish Farms** (also known as **Ethas Fish Farm** or **Ethas Farms**) — Premium hormone-free Nile Tilapia from Lake Victoria offshore cages and freshwater ponds at Othany East, Seme Sub-County, Kisumu County, Kenya. Certified disease-free fingerlings, 25% crude protein floating fish feeds, and tilapia & African catfish aquaculture consultancy across Kisumu, Kakamega, Western Kenya, and Nairobi — backed by a modern e-commerce platform, M-Pesa STK push payments, automatic SMS/WhatsApp receipts, an agentic admin/CRM portal, and an autonomous AI sales agent.
+**Ethasfish Farms** (also known as **Ethas Fish Farm** or **Ethas Farms**) — Premium hormone-free Nile Tilapia from Lake Victoria offshore cages and freshwater ponds at Othany East, Seme Sub-County, Kisumu County, Kenya. Certified disease-free fingerlings, 25% crude protein floating fish feeds, and tilapia & African catfish aquaculture consultancy across Kisumu, Kakamega, Western Kenya, and Nairobi — backed by a modern e-commerce platform, M-Pesa Paybill payments (STK push + manual Paybill), automatic SMS/WhatsApp receipts, an agentic admin/CRM portal, and an autonomous AI sales agent.
 
 ## ✨ What's new in v3
 
@@ -164,7 +164,7 @@ A web version is also available at `/receipt?order=ORDER_NUMBER` — printable &
 - **Auth:** Clerk (staff roles + customer accounts)
 - **AI:** Vercel AI SDK `ToolLoopAgent` + AI Gateway (model-agnostic, automatic failover)
 - **Media:** Vercel Blob
-- **Payments:** M-Pesa Daraja API (STK push)
+- **Payments:** M-Pesa Daraja API (Paybill STK push + manual Paybill; farm Paybill 4998292, per-outlet Paybills in POS)
 - **Receipts:** WhatsApp Cloud API + Africa's Talking SMS + Resend
 
 ## 🌐 Pages
@@ -176,7 +176,7 @@ A web version is also available at `/receipt?order=ORDER_NUMBER` — printable &
 | `/services` | Hatchery, Fish Feeds, Aquaculture Consultancy |
 | `/farm` | Farm story, gallery, process timeline, nutrition |
 | `/contact` | Quick-action cards + dynamic contact form |
-| `/order` | Checkout with M-Pesa STK push |
+| `/order` | Checkout with M-Pesa Paybill (STK push + manual Paybill) |
 | `/track` | Track order with detailed delivery process |
 | `/receipt?order=...` | Printable receipt |
 | `/sign-in`, `/sign-up` | Clerk authentication |

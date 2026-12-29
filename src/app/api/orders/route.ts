@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { generateOrderNumber, normalizeKenyanPhone } from '@/lib/utils';
 import { getTaxSettings, vatPortion } from '@/lib/settings';
+import { farmPaybillFromSettings } from '@/lib/paybill';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,14 +84,20 @@ export async function POST(req: NextRequest) {
 
     const deliveryFee = 200;
     const total = subtotal + deliveryFee;
-    const { vatRate } = await getTaxSettings();
+    const taxSettings = await getTaxSettings();
+    const { vatRate } = taxSettings;
     const vatAmount = vatPortion(subtotal, vatRate);
+    // Online orders are fulfilled by the farm, so they always pay the farm
+    // Paybill (default 4998292). Freeze it on the order at creation time so
+    // the payment step and receipt agree even if settings change later.
+    const paybill = farmPaybillFromSettings(taxSettings);
+    const orderNumber = generateOrderNumber();
 
     // Create order with items, decrement stock atomically
     const order = await prisma.$transaction(async (tx) => {
       const created = await tx.order.create({
         data: {
-          orderNumber: generateOrderNumber(),
+          orderNumber,
           customerName,
           customerPhone: normalPhone,
           customerEmail: customerEmail || null,
@@ -101,6 +108,8 @@ export async function POST(req: NextRequest) {
           total,
           vatRate,
           vatAmount,
+          mpesaPaybill: paybill,
+          mpesaAccount: orderNumber,
           items: { create: orderItemData }
         },
         include: { items: true }
@@ -115,7 +124,7 @@ export async function POST(req: NextRequest) {
       return created;
     });
 
-    return NextResponse.json({ order });
+    return NextResponse.json({ order, mpesaPaybill: paybill });
   } catch (e: any) {
     console.error('Order create error:', e);
     return NextResponse.json({ error: e.message || 'Failed to create order' }, { status: 500 });

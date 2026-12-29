@@ -75,6 +75,8 @@ export default async function ReceiptPage({ searchParams }: { searchParams: Prom
             <div><span className="text-muted">Status ::</span> <span className="text-primary font-bold">{order.paymentStatus === 'paid' ? 'Paid' : order.paymentStatus}</span></div>
             <div><span className="text-muted">Phone ::</span> <span className="text-primary">+{order.customerPhone}</span></div>
             <div><span className="text-muted">Delivery ::</span> <span className="text-primary">{order.deliveryAddress}</span></div>
+            {order.mpesaPaybill && <div><span className="text-muted">M-Pesa Paybill ::</span> <span className="text-primary font-mono">{order.mpesaPaybill}</span></div>}
+            {order.mpesaAccount && <div><span className="text-muted">M-Pesa Account ::</span> <span className="text-primary font-mono">{order.mpesaAccount}</span></div>}
             {order.mpesaRef && <div><span className="text-muted">M-Pesa Ref ::</span> <span className="text-primary font-mono">{order.mpesaRef}</span></div>}
           </div>
 
@@ -100,7 +102,7 @@ export default async function ReceiptPage({ searchParams }: { searchParams: Prom
           {/* Footer notice */}
           <div className="border-t border-dashed border-[var(--border-color)] pt-4 text-xs text-muted text-center space-y-1">
             <p>All transactions are done in real-time.</p>
-            <p>Always pay through the official Ethasfish till number.</p>
+            <p>Always pay through the official Ethasfish M-Pesa Paybill.</p>
             <p className="pt-2 text-[var(--accent)] font-medium">Thank you for your order! 🐟</p>
           </div>
         </div>
