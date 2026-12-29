@@ -49,6 +49,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const navItems = [
     { href: '/admin', icon: 'LayoutDashboard' as const, label: 'Dashboard' },
     { href: '/admin/assistant', icon: 'Sparkles' as const, label: 'Assistant' },
+    { href: '/admin/stock', icon: 'Fish' as const, label: 'Stock' },
     { href: '/admin/pos', icon: 'Store' as const, label: 'Point of Sale' },
     { href: '/admin/orders', icon: 'ShoppingBag' as const, label: 'Orders' },
     { href: '/admin/credit', icon: 'HandCoins' as const, label: 'Credit' },
@@ -56,7 +57,6 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     { href: '/admin/leads', icon: 'UserPlus' as const, label: 'Leads' },
     { href: '/admin/products', icon: 'Package' as const, label: 'Products' },
     { href: '/admin/promotions', icon: 'Megaphone' as const, label: 'Promotions' },
-    { href: '/admin/stock', icon: 'Fish' as const, label: 'Stock' },
     ...(staff.role === 'admin' ? [
       { href: '/admin/agents', icon: 'Bot' as const, label: 'AI Agents' },
       { href: '/admin/invoices', icon: 'FileText' as const, label: 'Invoices' },
