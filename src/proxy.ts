@@ -56,7 +56,10 @@ export const config = {
     '/account(.*)',
     '/driver(.*)',
     '/api/admin(.*)',
-    '/api/driver(.*)'
+    '/api/driver(.*)',
+    // Storefront navbar calls this to decide whether to show the Staff Portal
+    // shortcut; needs Clerk middleware so auth() can resolve the session.
+    '/api/me(.*)'
   ]
 };
 

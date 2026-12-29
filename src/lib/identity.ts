@@ -28,7 +28,7 @@ export interface StaffSession {
  * null if Clerk isn't configured yet, nobody is signed in, or the
  * signed-in person isn't staff.
  */
-export async function getStaffSession(): Promise<StaffSession | null> {
+export async function getStaffSession(options?: { touch?: boolean }): Promise<StaffSession | null> {
   if (!CLERK_ENABLED) return null;
   const { userId } = await auth();
   if (!userId) return null;
@@ -48,7 +48,7 @@ export async function getStaffSession(): Promise<StaffSession | null> {
       where: { id: invited.id },
       data: { clerkUserId: userId, lastSeenAt: new Date() }
     });
-  } else {
+  } else if (options?.touch !== false) {
     await prisma.staffProfile.update({ where: { id: staff.id }, data: { lastSeenAt: new Date() } }).catch(() => {});
   }
 

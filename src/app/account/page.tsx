@@ -27,15 +27,15 @@ export default async function AccountPage() {
 
   return (
     <div className="px-4 py-16 max-w-4xl mx-auto">
-      <div className="flex items-center justify-between mb-10">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-10">
+        <div className="min-w-0">
           <span className="section-label">My Account</span>
-          <h1 className="font-display text-3xl font-bold text-primary">{customer.name || customer.email || 'Welcome'}</h1>
+          <h1 className="font-display text-3xl font-bold text-primary break-words">{customer.name || customer.email || 'Welcome'}</h1>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {staff && (
-            <Link href="/admin" className="btn-glass text-sm">
-              <LayoutDashboard className="w-4 h-4" /> Staff Portal
+            <Link href="/admin" className="btn-primary text-sm whitespace-nowrap">
+              <LayoutDashboard className="w-4 h-4" /> {staff.role === 'admin' ? 'Admin Portal' : 'Staff Portal'}
             </Link>
           )}
           <UserButton />
