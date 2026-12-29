@@ -79,9 +79,10 @@ export default function ProductCard({ product, index = 0 }: { product: Product; 
   return (
     <div
       ref={cardRef}
+      id={product.slug}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
-      className="group relative glass-card-interactive rounded-3xl overflow-hidden animate-fade-up"
+      className="group relative glass-card-interactive rounded-3xl overflow-hidden animate-fade-up scroll-mt-28"
       style={{ animationDelay: `${index * 100}ms`, transformStyle: 'preserve-3d', willChange: 'transform' }}
     >
       <div className="relative h-56 overflow-hidden">

@@ -5,17 +5,13 @@
 
 import { prisma } from './prisma';
 import { getActivePromotions } from './promotions';
+import type { ChatProductCard } from './chat-types';
 
-interface BotContext {
-  products: Array<{
-    name: string;
-    type: string;
-    description: string;
-    badge: string | null;
-    variants: Array<{ label: string; weight: string; perItem: string | null; priceKsh: number; stock: number }>;
-  }>;
+export interface BotContext {
+  products: ChatProductCard[];
   faqs: Array<{ question: string; answer: string; keywords: string[]; category: string }>;
   promotions: Array<{ type: string; message: string; ctaLabel: string | null; ctaHref: string | null }>;
+  media: Array<{ url: string; kind: string; alt: string | null }>;
 }
 
 let cache: { data: BotContext; ts: number } | null = null;
@@ -24,26 +20,40 @@ const CACHE_MS = 30_000; // refresh every 30s so admins see updates fast
 export async function getBotContext(): Promise<BotContext> {
   if (cache && Date.now() - cache.ts < CACHE_MS) return cache.data;
 
-  const [products, faqs, promotions] = await Promise.all([
+  const [products, faqs, promotions, media] = await Promise.all([
     prisma.product.findMany({
       where: { active: true },
       include: { variants: { where: { active: true }, orderBy: { sortOrder: 'asc' } } },
       orderBy: { sortOrder: 'asc' }
     }),
     prisma.faqEntry.findMany({ where: { active: true } }),
-    getActivePromotions()
+    getActivePromotions(),
+    prisma.media.findMany({ orderBy: { createdAt: 'desc' }, take: 24 }).catch(() => [])
   ]);
 
   const data: BotContext = {
     products: products.map(p => ({
+      id: p.id,
+      slug: p.slug,
       name: p.name,
       type: p.type,
       description: p.description,
       badge: p.badge,
-      variants: p.variants.map(v => ({ label: v.label, weight: v.weight, perItem: v.perItem, priceKsh: v.priceKsh, stock: v.stock }))
+      imageUrl: p.imageUrl,
+      videoUrl: p.videoUrl,
+      variants: p.variants.map(v => ({
+        id: v.id,
+        label: v.label,
+        weight: v.weight,
+        pieces: v.pieces,
+        perItem: v.perItem,
+        priceKsh: v.priceKsh,
+        stock: v.stock
+      }))
     })),
     faqs: faqs.map(f => ({ question: f.question, answer: f.answer, keywords: f.keywords.split(',').map(k => k.trim().toLowerCase()), category: f.category })),
-    promotions: promotions.map(p => ({ type: p.type, message: p.message, ctaLabel: p.ctaLabel, ctaHref: p.ctaHref }))
+    promotions: promotions.map(p => ({ type: p.type, message: p.message, ctaLabel: p.ctaLabel, ctaHref: p.ctaHref })),
+    media: media.map(m => ({ url: m.url, kind: m.kind, alt: m.alt }))
   };
   cache = { data, ts: Date.now() };
   return data;
@@ -82,6 +92,43 @@ function scoreFaq(tokens: string[], faq: { keywords: string[] }): number {
   return score;
 }
 
+export interface GalleryRequest {
+  kind: 'fish' | 'farm' | 'product' | 'all';
+  type?: string;
+}
+
+export function productTypeFromMessage(message: string): string | undefined {
+  const s = message.toLowerCase();
+  if (/\bfillet(?:ed|s)?\b/.test(s)) return 'fillet';
+  if (/\bfingerlings?\b/.test(s)) return 'fingerling';
+  if (/\b(?:feeds?|pellets?|fish food)\b/.test(s)) return 'feed';
+  if (/\b(?:consult(?:ancy|ing|ant)?|advisory)\b/.test(s)) return 'consultancy';
+  if (/\bwhole\b/.test(s)) return 'whole';
+  return undefined;
+}
+
+// Detects "show me photos of fish", "send a video", "what does your farm
+// look like" etc. so the API can attach a visual gallery and route the
+// question to the rule-based responder (the LLM has no image tool).
+export function detectGalleryRequest(message: string): GalleryRequest | null {
+  const m = message.toLowerCase().replace(/[’]/g, "'");
+  const mediaNoun = /\b(?:photos?|pictures?|images?|pics?|videos?|clips?|gallery|look like|looks like|look at|see it)\b/.test(m);
+  const showVisual = /\b(?:show|display|let me see|i want to see|can i see|i'd like to see|send)\b[^.?!]{0,40}\b(?:fish|tilapia|fillet(?:ed)?|fingerlings?|feeds?|farm|cages?|ponds?|harvest|hatchery|what you (?:have|sell))\b/.test(m);
+  if (!mediaNoun && !showVisual) return null;
+  // Questions like "show me the prices" / "can I see delivery fees" aren't gallery requests.
+  if (!mediaNoun && /\b(?:price|prices|cost|how much|order|delivery|deliver|pay|payment|hours?|open|location|where|track)\b/.test(m)) return null;
+
+  const type = productTypeFromMessage(m);
+  const mentionsFarm = /\b(?:farm|cages?|ponds?|harvest|hatcher(?:y|ies)|facility|outlets?|operations?)\b/.test(m);
+
+  if (mentionsFarm && !type) return { kind: 'farm' };
+  if (type) return { kind: 'product', type };
+  if (mediaNoun && /\b(?:products?|catalogue|catalog|everything|range|what you (?:have|sell))\b/.test(m) && !/\b(?:fish|tilapia|seafood)\b/.test(m)) {
+    return { kind: 'all' };
+  }
+  return { kind: 'fish' };
+}
+
 function detectIntent(msg: string): { intent: string; data?: any } {
   const m = msg.toLowerCase();
 
@@ -91,7 +138,12 @@ function detectIntent(msg: string): { intent: string; data?: any } {
   if (/\b(talk to (a )?(human|person|agent|someone)|real person|speak to (someone|staff|manager))\b/.test(m)) return { intent: 'human' };
   if (/\b(complain|complaint|unhappy|disappointed|bad experience|issue with my order|problem with my order|wrong order|rotten|spoiled|smell)\b/.test(m)) return { intent: 'complaint' };
 
-  if (/\b(price|cost|how much|ksh|shillings?|rate)\b/.test(m)) {
+  // Visual requests ("show me photos of fish", "video of the farm") get a
+  // gallery-backed answer instead of a plain text reply.
+  const gallery = detectGalleryRequest(msg);
+  if (gallery) return { intent: 'gallery', data: gallery };
+
+  if (/\b(price|prices|cost|costs|how much|ksh|shillings?|rate|rates)\b/.test(m)) {
     if (m.includes('whole')) return { intent: 'price', data: { type: 'whole' } };
     if (m.includes('fillet')) return { intent: 'price', data: { type: 'fillet' } };
     if (m.includes('finger')) return { intent: 'price', data: { type: 'fingerling' } };
@@ -159,6 +211,24 @@ function buildCatalog(ctx: BotContext): string {
       return `*${p.name}*${p.badge ? ` _(${p.badge})_` : ''} — ${priceLine}\n${p.description}`;
     })
     .join('\n\n');
+}
+
+function buildGalleryReply(ctx: BotContext, gallery: GalleryRequest): string {
+  if (gallery.kind === 'farm') {
+    return 'Here’s a look at Ethasfish Farms at Othany East, Seme, Kisumu County — fresh Nile Tilapia from Lake Victoria. Tap a photo or video to view it full-size, or ask me about our fish, fingerlings, feeds and farm visits.';
+  }
+  if (gallery.kind === 'product' && gallery.type) {
+    const product = ctx.products.find(p => p.type === gallery.type);
+    if (!product) return 'I don’t have photos for that yet — message us on WhatsApp and our team can send some.';
+    const prices = product.variants.filter(v => v.priceKsh > 0).map(v => v.priceKsh);
+    const priceText = prices.length ? ` From ${fmtKsh(Math.min(...prices))}.` : ' Priced after a quick consultation.';
+    const mediaText = product.videoUrl ? 'the photo and video' : 'the photo';
+    return `*${product.name}* — here’s ${mediaText} below.${priceText} Tap to enlarge, or add it to your cart right from the card.`;
+  }
+  if (gallery.kind === 'all') {
+    return 'Here’s what we offer at Ethasfish Farms — fresh tilapia, fingerlings, feeds and aquaculture support. Tap any image to enlarge, or add products to your cart straight from the cards.';
+  }
+  return 'Here’s our fresh Nile Tilapia from Lake Victoria — whole fish and boneless fillets, plus fingerlings for farmers. Tap any photo to enlarge, or add to your cart right from the cards below.';
 }
 
 function buildPromotionsText(ctx: BotContext): string {
@@ -267,9 +337,11 @@ async function replyFor(intent: string, data: any, ctx: BotContext, bestFaq: { f
     case 'menu':
       return { text: buildMenu(), intent };
     case 'human':
-      return { text: `I can keep helping, or you can reach our team directly on WhatsApp: +${process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '254700000000'} — they usually reply within minutes during business hours (Mon–Sat, 7am–6pm).`, intent };
+      return { text: `I can keep helping, or you can reach our team directly on WhatsApp: +${process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '254712696427'} — they usually reply within minutes during business hours.`, intent };
     case 'complaint':
-      return { text: 'I\'m really sorry to hear that — that\'s not the experience we want for you. Please message us on WhatsApp with your order number so our team can fix it right away: ' + `+${process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '254700000000'}`, intent };
+      return { text: 'I\'m really sorry to hear that — that\'s not the experience we want for you. Please message us on WhatsApp with your order number so our team can fix it right away: ' + `+${process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '254712696427'}`, intent };
+    case 'gallery':
+      return { text: buildGalleryReply(ctx, (data as GalleryRequest) || { kind: 'fish' }), intent };
     case 'greeting': {
       const base = greetings[Math.floor(Math.random() * greetings.length)];
       const promo = ctx.promotions[0];
@@ -304,7 +376,7 @@ async function replyFor(intent: string, data: any, ctx: BotContext, bestFaq: { f
       return { text: `There's no strict minimum for retail orders — our smallest packs start${from}. For wholesale/bulk, ask about our cooperative pricing.`, intent };
     }
     case 'refund':
-      return { text: 'If something\'s wrong with your order (wrong item, quality issue), contact us within 24 hours via WhatsApp with your order number and we\'ll make it right — replacement or refund.', intent };
+      return { text: 'If something\'s wrong with your order (wrong item, quality issue), contact us within 24 hours via WhatsApp with your order number and we\'ll make it right — replacement or refund after we check. Full details are in our Delivery & Refund Policy at /delivery-refund-policy.', intent };
     case 'guarantee':
       return { text: 'Our fingerlings are disease-free and graded before delivery, and we provide free survival guidance for the first 2 weeks after stocking. Normal survival rates with proper pond prep are 80%+.', intent };
     case 'international':
@@ -314,7 +386,7 @@ async function replyFor(intent: string, data: any, ctx: BotContext, bestFaq: { f
     case 'order':
       return { text: 'Easy! On our website, browse the *Shop*, add fish to your cart, then checkout. You\'ll fill delivery details and pay via *M-Pesa Paybill 4998292* (we send an STK push to your phone, or you can pay manually using your order number as the account). Or share your name and phone number here and our team will call you to take the order directly.', intent };
     case 'delivery':
-      return { text: 'We deliver across Kisumu County. Delivery fee is KSh 200. For other locations or bulk orders, message us on WhatsApp.', intent };
+      return { text: 'Standard same-day delivery across Kisumu County is *KSh 200*. For other regions — including Nairobi, Kakamega, Siaya, Bungoma and Western Kenya — message us on WhatsApp to arrange scheduled dispatch (and oxygenated transport for fingerlings). You can also pick up at our Othany East, Seme farm during business hours.', intent };
     case 'payment':
       return { text: 'We accept *M-Pesa* via Paybill *4998292*. After checkout, you\'ll get an STK push prompt — enter your M-Pesa PIN and you\'re done. Or pay manually: M-Pesa → Lipa na M-Pesa → Pay Bill → Business No. 4998292 → Account No. = your order number (EF-XXXX-XXXX) → Amount → PIN. Payment is required before delivery.', intent };
     case 'payment_issue':
@@ -322,11 +394,11 @@ async function replyFor(intent: string, data: any, ctx: BotContext, bestFaq: { f
     case 'track':
       return { text: 'You can track your order on the *Track Order* page. Just enter your order number (you got it after checkout).', intent };
     case 'location':
-      return { text: '📍 We\'re at *Othany East, Seme Sub-County, Kisumu County* — right on Lake Victoria\'s shoreline. Open Mon–Sat 7am–6pm.', intent };
+      return { text: '📍 We\'re at *Othany East, Seme Sub-County, Kisumu County* — right on Lake Victoria\'s shoreline. Use the Contact page for directions, or message us on WhatsApp and we\'ll guide you.', intent };
     case 'hours':
       return { text: 'We\'re open *Monday–Saturday, 7:00am–6:00pm*. Closed on Sundays.', intent };
     case 'contact':
-      return { text: `WhatsApp: +${process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '254700000000'}\nEmail: ${process.env.NEXT_PUBLIC_BUSINESS_EMAIL || 'hello@ethasfish.co.ke'}`, intent };
+      return { text: `WhatsApp: +${process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '254712696427'}\nPhone: +254 737 548998 / +254 712 696427\nEmail: ${process.env.NEXT_PUBLIC_BUSINESS_EMAIL || 'info@ethasfarms.co.ke'}`, intent };
     case 'nutrition':
       return { text: 'Tilapia is rich in *selenium, potassium, phosphorus & vitamin B12*. It\'s an excellent source of lean protein — only ~96 calories and 26g protein per 100g.', intent };
     case 'sustainability':

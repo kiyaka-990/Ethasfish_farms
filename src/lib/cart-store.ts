@@ -48,6 +48,11 @@ export const useCart = create<CartState>()(
       subtotal: () => get().items.reduce((a, i) => a + i.priceKsh * i.quantity, 0),
       count: () => get().items.reduce((a, i) => a + i.quantity, 0)
     }),
-    { name: 'ethas-cart' }
+    {
+      name: 'ethas-cart',
+      // Only the basket survives a reload - never the drawer's open state,
+      // otherwise closing the tab with the cart open re-opens it on return.
+      partialize: (state) => ({ items: state.items })
+    }
   )
 );

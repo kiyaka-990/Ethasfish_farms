@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { ModelMessage } from 'ai';
 import { prisma } from '@/lib/prisma';
-import { generateReply } from '@/lib/chatbot';
+import { generateReply, detectGalleryRequest } from '@/lib/chatbot';
+import { buildChatEnrichment } from '@/lib/chat-enrichment';
 import { runSalesAgent } from '@/lib/agents/sales-agent';
 
 export const dynamic = 'force-dynamic';
@@ -24,8 +25,12 @@ export async function POST(req: NextRequest) {
 
   let text: string;
   let intent = 'ai';
+  const galleryRequest = detectGalleryRequest(message);
 
-  if (AGENT_ENABLED) {
+  // The LLM agent has no image tool, so visual requests ("show me photos of
+  // fish / the farm") are always answered by the rule-based bot which returns
+  // a gallery alongside its reply.
+  if (AGENT_ENABLED && !galleryRequest) {
     try {
       const history = sessionId
         ? await prisma.chatMessage.findMany({ where: { sessionId }, orderBy: { createdAt: 'desc' }, take: HISTORY_TURNS * 2 })
@@ -48,6 +53,10 @@ export async function POST(req: NextRequest) {
     intent = fallback.intent;
   }
 
+  // Layer live product cards, photo/video galleries, actions and suggestions
+  // on top of the text answer. A failure here never blocks the text reply.
+  const rich = await buildChatEnrichment({ message, reply: text, intent });
+
   if (sessionId) {
     prisma.chatMessage.createMany({
       data: [
@@ -57,5 +66,5 @@ export async function POST(req: NextRequest) {
     }).catch(() => {/* silent */});
   }
 
-  return NextResponse.json({ reply: text, intent });
+  return NextResponse.json({ reply: text, intent, rich });
 }

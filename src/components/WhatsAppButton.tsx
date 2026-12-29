@@ -5,16 +5,25 @@
 // its logo. The separate blue chat bubble (ChatWidget) is the in-page AI
 // assistant; keeping the two visually and functionally distinct avoids
 // misrepresenting either one.
+import { useCart } from '@/lib/cart-store';
+
 export default function WhatsAppButton() {
   const number = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '254712696427';
   const message = encodeURIComponent("Hello Ethasfish Farms! I'd like to order fresh tilapia.");
+  // Step out of the way while the cart drawer is open so the checkout button
+  // in the drawer is never covered by the floating buttons.
+  const cartOpen = useCart(s => s.isOpen);
 
   return (
     <a
       href={`https://wa.me/${number}?text=${message}`}
       target="_blank"
       rel="noopener noreferrer"
-      className="fixed bottom-6 right-24 z-[79] w-14 h-14 rounded-full flex items-center justify-center transition-all duration-300 hover:scale-110 shadow-2xl"
+      aria-hidden={cartOpen}
+      tabIndex={cartOpen ? -1 : 0}
+      className={`fixed bottom-6 right-24 z-[79] w-14 h-14 rounded-full flex items-center justify-center transition-all duration-300 hover:scale-110 shadow-2xl ${
+        cartOpen ? 'pointer-events-none translate-y-3 opacity-0' : ''
+      }`}
       style={{ background: 'linear-gradient(135deg, #25d366 0%, #1fab56 100%)', boxShadow: '0 12px 32px rgba(37, 211, 102, 0.5)' }}
       aria-label="WhatsApp us"
     >
