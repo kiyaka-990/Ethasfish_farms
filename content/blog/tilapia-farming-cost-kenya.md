@@ -74,7 +74,7 @@ Construction quotes vary widely by site, distance and materials. As a planning r
 | Labour, transport, misc. | 30,000–60,000 |
 | **Total (excluding land)** | **roughly KSh 285,000–585,000** |
 
-At market weight, 1,000 fish at 500g (allowing for some mortality, say 900 fish = 450kg) sold at our farm-gate whole-fish price of **KSh 300/kg** would gross about **KSh 135,000**. That shows why tilapia farming is a margin business: **feed efficiency, survival rate and price per kg determine whether you profit**, and why cutting feed quality is the fastest way to lose money.
+At market weight, 1,000 fish at 500g (allowing for some mortality, say 900 fish = 450kg) sold at our farm-gate whole-fish price of **KSh 380/kg** would gross about **KSh 171,000**. That shows why tilapia farming is a margin business: **feed efficiency, survival rate and price per kg determine whether you profit**, and why cutting feed quality is the fastest way to lose money.
 
 *(Figures are planning estimates for 2026; get local quotes for construction, transport and labour, and ask about wholesale pricing for your volumes.)*
 
@@ -83,7 +83,7 @@ At market weight, 1,000 fish at 500g (allowing for some mortality, say 900 fish 
 1. **Buy graded, certified fingerlings** — survival and uniform growth lower your cost per kg sold.
 2. **Feed accurately** — overfeeding wastes feed and fouls water. Follow the ration and cut back when fish aren't feeding.
 3. **Stagger batches** — sell every few months instead of waiting for one harvest.
-4. **Sell direct to buyers** — hotels, restaurants and online retail pay better than low-grade wholesale; we sell fresh fish online at KSh 300/kg and fillets at KSh 1,500/kg.
+4. **Sell direct to buyers** — hotels, restaurants and online retail pay better than low-grade wholesale; we sell fresh fish online at KSh 380/kg and fillets at KSh 1,500/kg.
 5. **Buy feed in bulk** — our 50kg bulk bags at KSh 12,000 lower feed cost for larger farms.
 
 ## Get a tailored cost plan

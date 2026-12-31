@@ -1,15 +1,15 @@
 // Point-of-sale pricing by selling point.
 //
-// Whole tilapia is sold by weight at the till. Defaults: farm gate (Othany)
-// KSh 300 per kg, outlets (Kisumu, Nairobi, or any added later) KSh 400 per
-// kg. Admins can override the price of any product/variant at any selling
-// point from the till ("prices will vary"). Other products use the catalog
-// price unless overridden.
+// Whole tilapia is sold by weight at the till. The farm gate (Othany) sells
+// at the catalog price - KSh 380 per kg (1,000 g) for whole tilapia. Outlets
+// (Kisumu, Nairobi, or any added later) sell whole tilapia at KSh 400 per kg
+// by default. Admins can override the price of any product/variant at any
+// selling point from the till ("prices will vary").
 //
 // Resolution order for a variant at a location:
 //   1. PosPrice override for (location, variant), if one was saved
-//   2. Whole-tilapia default: KSh 300/kg at the farm, KSh 400/kg at outlets
-//   3. The catalog price (online shop price)
+//   2. Outlet default for whole tilapia (KSh 400/kg) when at an outlet
+//   3. The catalog price (farm-gate price, KSh 380/kg for whole tilapia)
 import { prisma } from './prisma';
 import { logActivity } from './audit';
 import { ensureDefaultOutlets, type StockActor } from './stock';
@@ -88,9 +88,7 @@ export function effectivePosPrice(
   overridePriceKsh?: number | null
 ): number {
   if (typeof overridePriceKsh === 'number' && overridePriceKsh > 0) return overridePriceKsh;
-  if (productType === 'whole') {
-    return locationKind === 'outlet' ? DEFAULT_OUTLET_WHOLE_PRICE : DEFAULT_FARM_WHOLE_PRICE;
-  }
+  if (locationKind === 'outlet' && productType === 'whole') return DEFAULT_OUTLET_WHOLE_PRICE;
   return basePriceKsh;
 }
 

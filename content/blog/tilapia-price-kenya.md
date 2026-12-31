@@ -2,7 +2,7 @@
 slug: tilapia-price-kenya
 title: "Tilapia Price in Kenya: Whole vs Filleted, Per Kg"
 metaTitle: "Tilapia Price in Kenya (2026): Whole vs Filleted Per Kg"
-metaDescription: "What does tilapia cost in Kenya? Fresh whole tilapia is KSh 300 per kg and boneless fillets KSh 1,500 per kg at Ethasfish Farms, Kisumu — delivered fresh."
+metaDescription: "What does tilapia cost in Kenya? Fresh whole tilapia is KSh 380 per kg and boneless fillets KSh 1,500 per kg at Ethasfish Farms, Kisumu — delivered fresh."
 primaryKeyword: "tilapia price in Kenya"
 secondaryKeywords: ["tilapia price per kg Kenya", "fresh tilapia price Kisumu", "fillet price Kenya"]
 category: "Prices & Buying Guide"
@@ -21,7 +21,7 @@ At **Ethasfish Farms**, our current farm-direct prices for fresh Lake Victoria N
 
 | Product | Price | What you get |
 |---|---|---|
-| **Whole Tilapia (gutted & scaled)** | **KSh 300 per kg** | About 2–3 fish per kg (average ~380g per fish) |
+| **Whole Tilapia (gutted & scaled)** | **KSh 380 per kg** | About 2–3 fish per kg (average ~380g per fish) |
 | **Boneless Filleted Tilapia** | **KSh 1,500 per kg** | About 6–7 fillets per kg (~150g per fillet) |
 
 Prices are in Kenyan shillings and include gutting, scaling and zero-plastic packaging. Same-day delivery across Kisumu County is a flat **KSh 200**; delivery outside Kisumu is arranged on WhatsApp.
@@ -46,7 +46,7 @@ Tilapia prices vary across the country depending on several factors:
 
 ## How much does a meal cost?
 
-A 1kg order of whole tilapia (KSh 300) serves roughly two to three adults when fried or stewed. A 1kg order of fillets (KSh 1,500) gives about six to seven fillets — enough for three to four generous portions. Per serving, fresh local tilapia remains one of the most affordable animal proteins you can put on a Kenyan table.
+A 1kg order of whole tilapia (KSh 380) serves roughly two to three adults when fried or stewed. A 1kg order of fillets (KSh 1,500) gives about six to seven fillets — enough for three to four generous portions. Per serving, fresh local tilapia remains one of the most affordable animal proteins you can put on a Kenyan table.
 
 ## How to order fresh tilapia online in Kenya
 
@@ -62,7 +62,7 @@ You can also order fingerlings and floating fish feeds in the same shop, or send
 ## Frequently asked questions
 
 **What is the price of 1kg of tilapia in Kenya?**
-At Ethasfish Farms, fresh whole tilapia is KSh 300 per kg and boneless fillets are KSh 1,500 per kg, farm-direct from our Lake Victoria cages in Seme, Kisumu County.
+At Ethasfish Farms, fresh whole tilapia is KSh 380 per kg and boneless fillets are KSh 1,500 per kg, farm-direct from our Lake Victoria cages in Seme, Kisumu County.
 
 **How many tilapia are in 1kg?**
 Our whole tilapia average about 380g each, so you get about two to three fish per kilogram. Fillets average about 150g each, so a kilogram contains about six to seven fillets.

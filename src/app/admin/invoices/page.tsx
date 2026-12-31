@@ -11,7 +11,7 @@ interface Invoice {
   subtotal: number; taxRate: number; taxAmount: number; total: number; status: string; dueDate: string | null;
   issuedAt: string; items: (InvoiceItem & { id: string; lineTotal: number })[];
 }
-interface Order { id: string; orderNumber: string; customerName: string; customerEmail: string | null; customerPhone: string; items: { productName: string; variantLabel: string; quantity: number; weightKg?: number | null; unitPrice: number }[]; }
+interface Order { id: string; orderNumber: string; customerName: string; customerEmail: string | null; customerPhone: string; items: { productName: string; variantLabel: string; quantity: number; weightKg?: number | null; unitPrice: number; lineTotal: number }[]; }
 
 const statuses = ['draft', 'sent', 'paid', 'overdue', 'void'];
 const statusColor: Record<string, string> = { draft: 'text-muted', sent: 'text-[var(--accent)]', paid: 'text-green-600', overdue: 'text-red-500', void: 'text-red-500' };
@@ -50,7 +50,11 @@ export default function AdminInvoicesPage() {
     setCustomerName(o.customerName);
     setCustomerEmail(o.customerEmail || '');
     setCustomerPhone(o.customerPhone);
-    setItems(o.items.map(it => ({ description: `${it.productName} (${it.variantLabel})`, quantity: it.weightKg ?? it.quantity, unitPrice: it.unitPrice })));
+    // Weighed POS lines (whole tilapia) carry a fractional kg; invoice quantity
+    // is a whole number, so bill them as 1 line at the exact line total.
+    setItems(o.items.map(it => it.weightKg != null
+      ? { description: `${it.productName} - ${it.variantLabel}`, quantity: 1, unitPrice: it.lineTotal }
+      : { description: `${it.productName} (${it.variantLabel})`, quantity: it.quantity, unitPrice: it.unitPrice }));
   }
 
   function updateItem(i: number, patch: Partial<InvoiceItem>) {

@@ -7,8 +7,8 @@
 // The server always re-does this sum from its own price so the stock
 // deduction can never be faked by the browser.
 
-/** Default till price per kg for whole tilapia at the farm gate (Othany). */
-export const FARM_WHOLE_PRICE = 300;
+/** Default farm-gate price for whole tilapia: KSh 380 per 1,000 g (1 kg). */
+export const FARM_WHOLE_PRICE = 380;
 /** Default till price per kg for whole tilapia at outlets (Kisumu, Nairobi, ...). */
 export const OUTLET_WHOLE_PRICE = 400;
 

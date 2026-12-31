@@ -412,7 +412,10 @@ export default function PosClient() {
   }
 
   function defaultPriceFor(p: Product, v: Variant) {
-    if (p.type === 'whole') return location?.kind === 'outlet' ? OUTLET_WHOLE_PRICE : FARM_WHOLE_PRICE;
+    if (p.type === 'whole') {
+      if (location?.kind === 'outlet') return OUTLET_WHOLE_PRICE;
+      return v.basePriceKsh > 0 ? v.basePriceKsh : FARM_WHOLE_PRICE;
+    }
     return v.basePriceKsh;
   }
 
@@ -516,7 +519,7 @@ export default function PosClient() {
         {location && (
           <p className="text-[11px] text-muted">
             {location.kind === 'farm'
-              ? `Farm gate prices (whole tilapia KSh ${FARM_WHOLE_PRICE}/kg by default - tap it to sell any amount or weight).`
+              ? `Farm gate prices (whole tilapia KSh ${FARM_WHOLE_PRICE}/kg - 1,000 g; tap it to sell any amount or weight).`
               : `Outlet prices (whole tilapia defaults to KSh ${OUTLET_WHOLE_PRICE}/kg - tap it to sell any amount or weight; other items use their catalog price unless overridden).`}
             {' '}Prices are applied on the server when you charge.{' '}
             <span className="whitespace-nowrap">M-Pesa Paybill: <strong className="font-mono text-secondary">{location.paybill || 'not set'}</strong>.</span>

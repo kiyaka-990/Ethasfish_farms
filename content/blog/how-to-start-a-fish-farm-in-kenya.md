@@ -77,7 +77,7 @@ Prevention beats treatment: clean water, good feed, right stocking density and q
 With good management, Nile tilapia reach market size in roughly **7–10 months**, depending on feed, water temperature and stocking density. Before your harvest is due:
 
 - **Line up buyers:** hotels, restaurants, fish vendors, local markets, online customers and wholesale traders.
-- **Set a price you can defend:** know your cost per kg. Fresh whole tilapia farm-direct at Ethasfish Farms is KSh 300/kg; fillets KSh 1,500/kg — selling direct to customers and food businesses pays far better than low-grade wholesale.
+- **Set a price you can defend:** know your cost per kg. Fresh whole tilapia farm-direct at Ethasfish Farms is KSh 380/kg; fillets KSh 1,500/kg — selling direct to customers and food businesses pays far better than low-grade wholesale.
 - **Harvest in batches** so you don't flood your market at once, and plan cool storage or transport so the fish stays fresh.
 
 ## Step 9 — Track the numbers
