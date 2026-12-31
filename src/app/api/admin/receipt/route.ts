@@ -30,11 +30,15 @@ export async function POST(req: NextRequest) {
         productName: it.productName,
         variantLabel: it.variantLabel,
         quantity: it.quantity,
-        lineTotal: it.lineTotal
+        lineTotal: it.lineTotal,
+        weightKg: it.weightKg ?? undefined,
+        unitPrice: it.unitPrice
       })),
       subtotal: order.subtotal,
       deliveryFee: order.deliveryFee,
       total: order.total,
+      cashReceived: order.cashReceived ?? undefined,
+      changeDue: order.changeDue ?? undefined,
       mpesaRef: order.mpesaRef,
       mpesaPaybill: order.mpesaPaybill,
       mpesaAccount: order.mpesaAccount || order.orderNumber,

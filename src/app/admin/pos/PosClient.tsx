@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import { fmtKsh } from '@/lib/utils';
 import { printIsolated } from '@/lib/print';
 import { newPosPaybillAccount } from '@/lib/paybill';
+import { FARM_WHOLE_PRICE, OUTLET_WHOLE_PRICE, roundKg, formatKg, kgForAmount, amountForKg } from '@/lib/pos-pricing';
 import PosAssistant from './PosAssistant';
 import InstallPosButton from './InstallPosButton';
 
@@ -18,11 +19,33 @@ interface Variant {
 }
 interface Product { id: string; name: string; type: string; imageUrl?: string | null; active: boolean; variants: Variant[]; }
 interface PosLocation { key: string; name: string; kind: 'farm' | 'outlet'; subtitle: string; paybill: string | null; }
-interface CartLine { variantId: string; productId: string; productName: string; variantLabel: string; unitPrice: number; quantity: number; maxStock: number; }
+interface CartLine {
+  variantId: string; productId: string; productName: string; productType: string;
+  variantLabel: string; unitPrice: number;
+  quantity: number;       // whole units (non-weighed products)
+  weightKg?: number;      // kg sold (whole tilapia - priced per kg)
+  amountKsh?: number;     // exact amount the customer pays for the weighed line
+  lineTotal: number; maxStock: number;
+}
+interface WeighDraft { product: Product; variant: Variant; amount: string; kg: string; lastEdited: 'amount' | 'kg'; }
 
-const QUICK_CASH = [500, 1000, 2000, 5000];
 const LOCATION_STORAGE_KEY = 'ethasfish.pos.location';
-const OUTLET_WHOLE_DEFAULT = 400;
+const CASH_NOTES = [1000, 500, 200, 100, 50, 20, 10, 5, 1];
+
+function lineTotalOf(l: CartLine): number {
+  return l.weightKg != null ? (l.amountKsh ?? Math.round(l.weightKg * l.unitPrice)) : l.unitPrice * l.quantity;
+}
+
+/** Greedy note breakdown for cash change, e.g. 120 -> "100 + 20". */
+function changeBreakdown(amount: number): string {
+  if (!(amount > 0)) return '';
+  const parts: number[] = [];
+  let left = Math.round(amount);
+  for (const note of CASH_NOTES) {
+    while (left >= note && parts.length < 10) { parts.push(note); left -= note; }
+  }
+  return parts.length ? parts.join(' + ') : '';
+}
 
 export default function PosClient() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -53,6 +76,7 @@ export default function PosClient() {
   const [priceModalOpen, setPriceModalOpen] = useState(false);
   const [priceDraft, setPriceDraft] = useState<Record<string, string>>({});
   const [savingPrices, setSavingPrices] = useState(false);
+  const [weighDraft, setWeighDraft] = useState<WeighDraft | null>(null);
   const printRef = useRef<HTMLDivElement>(null);
 
   function applyData(data: any, repriceCart: boolean) {
@@ -66,14 +90,37 @@ export default function PosClient() {
       setCart(prev => prev
         .map(l => {
           let found: Variant | undefined;
+          let foundProduct: Product | undefined;
           for (const p of nextProducts) {
             const v = p.variants.find(x => x.id === l.variantId);
-            if (v) { found = v; break; }
+            if (v) { found = v; foundProduct = p; break; }
           }
-          if (!found || found.priceKsh <= 0) return null;
-          return { ...l, unitPrice: found.priceKsh, maxStock: found.stock, quantity: Math.min(l.quantity, found.stock) };
+          if (!found || !foundProduct || found.priceKsh <= 0) return null;
+          const price = found.priceKsh;
+          const stock = Math.max(0, found.stock);
+          if (foundProduct.type === 'whole') {
+            // Weighed lines keep the amount the customer pays; the kg is
+            // re-derived at the new till's price per kg and capped to stock.
+            let amount = l.amountKsh ?? Math.round((l.weightKg ?? 0) * price);
+            if (stock <= 0 || amount <= 0) return null;
+            const maxAmount = Math.floor(stock * price);
+            if (amount > maxAmount) amount = maxAmount;
+            if (amount <= 0) return null;
+            const kg = kgForAmount(amount, price);
+            return {
+              ...l, productType: foundProduct.type, unitPrice: price, quantity: 1,
+              weightKg: kg, amountKsh: amount, maxStock: stock, lineTotal: amount,
+              variantLabel: `${formatKg(kg)} kg @ ${fmtKsh(price)}/kg`
+            } as CartLine;
+          }
+          const quantity = Math.min(l.quantity, Math.floor(stock));
+          if (quantity <= 0) return null;
+          return {
+            ...l, productType: foundProduct.type, unitPrice: price, quantity,
+            maxStock: stock, lineTotal: price * quantity
+          } as CartLine;
         })
-        .filter((l): l is CartLine => Boolean(l) && (l as CartLine).quantity > 0));
+        .filter((l): l is CartLine => Boolean(l)));
     }
   }
 
@@ -143,21 +190,120 @@ export default function PosClient() {
     );
   }, [products, query]);
 
-  const total = useMemo(() => cart.reduce((s, l) => s + l.unitPrice * l.quantity, 0), [cart]);
+  const total = useMemo(() => cart.reduce((s, l) => s + lineTotalOf(l), 0), [cart]);
   const vatAmount = vatRate ? Math.round(total - total / (1 + vatRate / 100)) : 0;
-  const change = method === 'cash' ? Math.max(0, (Number(cashReceived) || 0) - total) : 0;
-  const cashShort = method === 'cash' && (Number(cashReceived) || 0) < total;
+  const cashNumber = Number(cashReceived) || 0;
+  const change = method === 'cash' ? Math.max(0, cashNumber - total) : 0;
+  const cashShort = method === 'cash' && cashNumber < total;
+  // Since customers hand over random amounts, the quick buttons are the next
+  // round notes above the total (plus Exact) instead of fixed amounts.
+  const cashSuggestions = useMemo(() => {
+    if (!(total > 0)) return [] as number[];
+    const set = new Set<number>();
+    for (const step of [100, 500, 1000]) set.add(Math.ceil((total + 1) / step) * step);
+    return [...set].sort((a, b) => a - b).slice(0, 3);
+  }, [total]);
+
+  // Live preview of the weigh-by-amount modal.
+  const wdAmount = weighDraft ? Number(weighDraft.amount) : 0;
+  const wdKg = weighDraft ? kgForAmount(Math.round(wdAmount), weighDraft.variant.priceKsh) : 0;
+  const wdMaxAmount = weighDraft ? Math.floor(weighDraft.variant.stock * weighDraft.variant.priceKsh) : 0;
+  const wdAmountValid = !!weighDraft && weighDraft.amount.trim() !== '' && Number.isInteger(wdAmount) && wdAmount > 0;
+  const wdKgValid = wdAmountValid && wdKg > 0 && wdKg <= weighDraft!.variant.stock + 1e-9;
+  const wdError = weighDraft && weighDraft.amount.trim() !== '' && !wdAmountValid
+    ? 'Enter a whole-shilling amount'
+    : (typeof wdKg === 'number' && wdAmountValid && wdKg > weighDraft!.variant.stock + 1e-9
+      ? `Only ${formatKg(weighDraft!.variant.stock)} kg left in stock (max ${fmtKsh(wdMaxAmount)})`
+      : null);
 
   function addToCart(product: Product, variant: Variant) {
     if (variant.stock <= 0) return toast.error('Out of stock');
+    if (product.type === 'whole') {
+      // Whole tilapia is sold by weight: open the amount/kg editor.
+      const existing = cart.find(l => l.variantId === variant.id && l.weightKg != null);
+      const maxAmount = Math.floor(variant.stock * variant.priceKsh);
+      const defaultAmount = existing?.amountKsh ?? Math.min(variant.priceKsh, maxAmount);
+      if (defaultAmount <= 0) return toast.error('Out of stock');
+      setWeighDraft({
+        product, variant,
+        amount: String(defaultAmount),
+        kg: formatKg(kgForAmount(defaultAmount, variant.priceKsh)),
+        lastEdited: 'amount'
+      });
+      return;
+    }
     setCart(prev => {
       const existing = prev.find(l => l.variantId === variant.id);
       if (existing) {
         if (existing.quantity >= variant.stock) { toast.error('No more stock available'); return prev; }
-        return prev.map(l => l.variantId === variant.id ? { ...l, quantity: l.quantity + 1 } : l);
+        return prev.map(l => l.variantId === variant.id ? { ...l, quantity: l.quantity + 1, lineTotal: l.unitPrice * (l.quantity + 1) } : l);
       }
-      return [...prev, { variantId: variant.id, productId: product.id, productName: product.name, variantLabel: `${variant.label} (${variant.weight})`, unitPrice: variant.priceKsh, quantity: 1, maxStock: variant.stock }];
+      return [...prev, {
+        variantId: variant.id, productId: product.id, productName: product.name, productType: product.type,
+        variantLabel: `${variant.label} (${variant.weight})`, unitPrice: variant.priceKsh,
+        quantity: 1, lineTotal: variant.priceKsh, maxStock: variant.stock
+      }];
     });
+  }
+
+  function openWeighEditor(line: CartLine) {
+    for (const p of products) {
+      const v = p.variants.find(x => x.id === line.variantId);
+      if (!v) continue;
+      const amount = line.amountKsh ?? Math.round((line.weightKg ?? 0) * v.priceKsh);
+      setWeighDraft({
+        product: p, variant: v,
+        amount: String(amount),
+        kg: formatKg(kgForAmount(amount, v.priceKsh)),
+        lastEdited: 'amount'
+      });
+      return;
+    }
+  }
+
+  function setWeighAmount(value: string) {
+    setWeighDraft(d => {
+      if (!d) return d;
+      const n = Number(value);
+      const kg = value !== '' && Number.isFinite(n) && n > 0 ? formatKg(kgForAmount(n, d.variant.priceKsh)) : '';
+      return { ...d, amount: value, kg, lastEdited: 'amount' };
+    });
+  }
+
+  function setWeighKg(value: string) {
+    setWeighDraft(d => {
+      if (!d) return d;
+      const n = Number(value);
+      const amount = value !== '' && Number.isFinite(n) && n > 0 ? String(amountForKg(roundKg(n), d.variant.priceKsh)) : '';
+      return { ...d, kg: value, amount, lastEdited: 'kg' };
+    });
+  }
+
+  function confirmWeigh() {
+    if (!weighDraft) return;
+    const price = weighDraft.variant.priceKsh;
+    const amount = Number(weighDraft.amount);
+    if (!Number.isInteger(amount) || amount <= 0) return toast.error('Enter the whole-shilling amount the customer is paying');
+    const kg = kgForAmount(amount, price);
+    if (kg <= 0) return toast.error('Enter a valid amount');
+    if (kg > weighDraft.variant.stock + 1e-9) {
+      return toast.error(`Only ${formatKg(weighDraft.variant.stock)} kg left in stock`);
+    }
+    const line: CartLine = {
+      variantId: weighDraft.variant.id,
+      productId: weighDraft.product.id,
+      productName: weighDraft.product.name,
+      productType: weighDraft.product.type,
+      variantLabel: `${formatKg(kg)} kg @ ${fmtKsh(price)}/kg`,
+      unitPrice: price,
+      quantity: 1,
+      weightKg: kg,
+      amountKsh: amount,
+      lineTotal: amount,
+      maxStock: weighDraft.variant.stock
+    };
+    setCart(prev => [...prev.filter(l => l.variantId !== line.variantId), line]);
+    setWeighDraft(null);
   }
 
   function changeQty(variantId: string, delta: number) {
@@ -229,7 +375,9 @@ export default function PosClient() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           locationKey: location.key,
-          items: cart.map(l => ({ variantId: l.variantId, quantity: l.quantity })),
+          items: cart.map(l => l.weightKg != null
+            ? { variantId: l.variantId, amountKsh: l.amountKsh, weightKg: l.weightKg }
+            : { variantId: l.variantId, quantity: l.quantity }),
           paymentMethod: method,
           cashReceived: method === 'cash' ? Number(cashReceived) : undefined,
           mpesaRef: method === 'mpesa' ? mpesaRef.trim() : undefined,
@@ -264,7 +412,7 @@ export default function PosClient() {
   }
 
   function defaultPriceFor(p: Product, v: Variant) {
-    if (location?.kind === 'outlet' && p.type === 'whole' && v.basePriceKsh > 0) return OUTLET_WHOLE_DEFAULT;
+    if (p.type === 'whole') return location?.kind === 'outlet' ? OUTLET_WHOLE_PRICE : FARM_WHOLE_PRICE;
     return v.basePriceKsh;
   }
 
@@ -368,8 +516,8 @@ export default function PosClient() {
         {location && (
           <p className="text-[11px] text-muted">
             {location.kind === 'farm'
-              ? 'Farm gate prices (default catalog price - e.g. whole tilapia KSh 380/kg).'
-              : 'Outlet prices (whole tilapia defaults to KSh 400/kg; other items use their catalog price unless overridden).'}
+              ? `Farm gate prices (whole tilapia KSh ${FARM_WHOLE_PRICE}/kg by default - tap it to sell any amount or weight).`
+              : `Outlet prices (whole tilapia defaults to KSh ${OUTLET_WHOLE_PRICE}/kg - tap it to sell any amount or weight; other items use their catalog price unless overridden).`}
             {' '}Prices are applied on the server when you charge.{' '}
             <span className="whitespace-nowrap">M-Pesa Paybill: <strong className="font-mono text-secondary">{location.paybill || 'not set'}</strong>.</span>
           </p>
@@ -390,10 +538,10 @@ export default function PosClient() {
                     onClick={() => addToCart(p, v)}
                     disabled={v.stock <= 0}
                     className="px-2.5 py-1.5 rounded-lg text-xs border border-[var(--border-color)] hover:border-[var(--accent)] hover:bg-[var(--accent)]/5 disabled:opacity-35 disabled:cursor-not-allowed transition-colors text-left"
-                    title={v.stock <= 0 ? 'Out of stock' : `${v.stock} in stock`}
+                    title={v.stock <= 0 ? 'Out of stock' : p.type === 'whole' ? `${formatKg(v.stock)} kg in stock - tap to sell by amount or weight` : `${formatKg(v.stock)} in stock`}
                   >
                     <span className="text-secondary">{v.label}</span>{' '}
-                    <span className="font-semibold text-primary">{fmtKsh(v.priceKsh)}</span>
+                    <span className="font-semibold text-primary">{fmtKsh(v.priceKsh)}{p.type === 'whole' ? '/kg' : ''}</span>
                     {v.isOverride && <span className="ml-1 text-[9px] uppercase tracking-wide text-amber-600">custom</span>}
                   </button>
                 ))}
@@ -415,7 +563,20 @@ export default function PosClient() {
             <p className="text-muted text-sm">Tap a product to add it.</p>
           ) : (
             <div className="space-y-3 mb-4 max-h-[42vh] overflow-y-auto">
-              {cart.map(l => (
+              {cart.map(l => l.weightKg != null ? (
+                <div key={l.variantId} className="flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm text-primary truncate">{l.productName}</p>
+                    <p className="text-[11px] text-muted">
+                      {formatKg(l.weightKg)} kg × {fmtKsh(l.unitPrice)}/kg = {fmtKsh(l.lineTotal)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button onClick={() => openWeighEditor(l)} title="Edit weight / amount" className="w-6 h-6 rounded-md border border-[var(--border-color)] flex items-center justify-center hover:bg-[var(--surface)]"><Pencil className="w-3 h-3" /></button>
+                    <button onClick={() => removeLine(l.variantId)} title="Remove" className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
+                  </div>
+                </div>
+              ) : (
                 <div key={l.variantId} className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-primary truncate">{l.productName}</p>
@@ -483,20 +644,25 @@ export default function PosClient() {
               <div className="space-y-3 mb-4">
                 <input
                   type="number"
+                  min={0}
+                  step={1}
+                  inputMode="numeric"
                   value={cashReceived}
                   onChange={e => setCashReceived(e.target.value)}
-                  placeholder="Amount received"
+                  placeholder="Amount received (any amount)"
                   className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-transparent text-primary outline-none focus:border-[var(--accent)]"
                 />
                 <div className="flex gap-1.5 flex-wrap">
-                  {QUICK_CASH.map(n => (
+                  <button onClick={() => setCashReceived(String(total))} className="px-2.5 py-1 rounded-full text-xs border border-[var(--border-color)] hover:border-[var(--accent)] text-secondary">Exact {fmtKsh(total)}</button>
+                  {cashSuggestions.map(n => (
                     <button key={n} onClick={() => setCashReceived(String(n))} className="px-2.5 py-1 rounded-full text-xs border border-[var(--border-color)] hover:border-[var(--accent)] text-secondary">{fmtKsh(n)}</button>
                   ))}
-                  <button onClick={() => setCashReceived(String(total))} className="px-2.5 py-1 rounded-full text-xs border border-[var(--border-color)] hover:border-[var(--accent)] text-secondary">Exact</button>
                 </div>
                 {cashReceived && (
                   <p className={`text-sm ${cashShort ? 'text-red-500' : 'text-secondary'}`}>
-                    {cashShort ? 'Short by ' + fmtKsh(total - Number(cashReceived)) : 'Change due: ' + fmtKsh(change)}
+                    {cashShort
+                      ? 'Short by ' + fmtKsh(total - cashNumber)
+                      : 'Change due: ' + fmtKsh(change) + (change > 0 && changeBreakdown(change) ? ` (${changeBreakdown(change)})` : '')}
                   </p>
                 )}
               </div>
@@ -579,6 +745,60 @@ export default function PosClient() {
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ReceiptText className="w-4 h-4" />}
               {method === 'credit' ? `Give on Credit · ${fmtKsh(total)}` : 'Complete Sale'}
             </button>
+          </div>
+        </div>
+      )}
+
+      {weighDraft && (
+        <div className="fixed inset-0 z-[92] flex items-center justify-center bg-black/50 p-4" onClick={() => setWeighDraft(null)}>
+          <div className="glass-strong rounded-2xl p-5 sm:p-6 w-full max-w-sm max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3 mb-1">
+              <div>
+                <h3 className="font-display font-bold text-lg text-primary">Sell {weighDraft.product.name}</h3>
+                <p className="text-[11px] text-muted mt-0.5">
+                  {fmtKsh(weighDraft.variant.priceKsh)} per kg · {formatKg(weighDraft.variant.stock)} kg in stock
+                </p>
+              </div>
+              <button onClick={() => setWeighDraft(null)} className="text-muted hover:text-primary"><X className="w-5 h-5" /></button>
+            </div>
+
+            <div className="space-y-3 my-4">
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Customer pays (KSh)</label>
+                <input
+                  type="number" min={1} step={1} inputMode="numeric" autoFocus
+                  value={weighDraft.amount}
+                  onChange={e => setWeighAmount(e.target.value)}
+                  placeholder="e.g. 3000"
+                  className="w-full px-3.5 py-2.5 text-lg font-semibold rounded-xl border border-[var(--border-color)] bg-transparent text-primary outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Weight (kg)</label>
+                <input
+                  type="number" min={0.001} step={0.001} inputMode="decimal"
+                  value={weighDraft.kg}
+                  onChange={e => setWeighKg(e.target.value)}
+                  placeholder="e.g. 7.5"
+                  className="w-full px-3.5 py-2.5 text-lg font-semibold rounded-xl border border-[var(--border-color)] bg-transparent text-primary outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <p className="text-[11px] text-muted">Type either one - the other updates automatically. The customer can pay any amount.</p>
+              {wdError && <p className="text-xs text-red-500">{wdError}</p>}
+              {wdKgValid && (
+                <div className="rounded-xl bg-[var(--accent)]/5 border border-[var(--accent)]/25 p-3 text-sm text-primary">
+                  <span className="font-semibold">{formatKg(wdKg)} kg</span> × {fmtKsh(weighDraft.variant.priceKsh)}/kg ={' '}
+                  <span className="font-semibold">{fmtKsh(wdAmount)}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setWeighDraft(null)} className="btn-glass flex-1 justify-center">Cancel</button>
+              <button type="button" onClick={confirmWeigh} disabled={!wdKgValid} className="btn-primary flex-1 justify-center disabled:opacity-40">
+                <Plus className="w-4 h-4" /> Add to sale
+              </button>
+            </div>
           </div>
         </div>
       )}

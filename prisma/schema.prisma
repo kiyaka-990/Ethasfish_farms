@@ -69,7 +69,9 @@ model ProductVariant {
   weight     String // "2kg", "600g", "100 fingerlings"
   perItem    String? // "~150g per fillet"
   priceKsh   Int
-  stock      Int         @default(100)
+  // Units in stock. For whole tilapia this is kilograms (decimal): the POS
+  // sells by weight (amount paid / price per kg) and deducts the exact kg.
+  stock      Float       @default(100)
   active     Boolean     @default(true)
   sortOrder  Int         @default(0)
   orderItems OrderItem[]
@@ -115,6 +117,8 @@ model Order {
   paymentMethod   String           @default("mpesa") // mpesa | cash | credit
   dueDate         DateTime?        // credit sales: when the balance is expected by. Shown overdue after this passes while still unpaid.
   paidAt          DateTime?        // when the balance was fully settled (credit or manual record payment).
+  cashReceived    Int?             // POS cash sales: cash handed over by the customer
+  changeDue       Int?             // POS cash sales: change returned (cashReceived - total)
   channel         String           @default("online") // online | pos
   salesPoint      String?          // POS only: "farm" or the Outlet id where the sale was rung up
   salesPointName  String?          // POS only: display name, e.g. "Farm – Othany", "Kisumu"
@@ -206,6 +210,7 @@ model OrderItem {
   variantLabel String
   unitPrice    Int
   quantity     Int
+  weightKg     Float? // POS weighed sale (whole tilapia): kg sold. quantity is 1 and unitPrice is the price per kg.
   lineTotal    Int
 }
 

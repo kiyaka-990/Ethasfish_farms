@@ -174,7 +174,7 @@ function TrackInner() {
               <p className="text-[10px] uppercase tracking-wider text-muted mb-2">Order items</p>
               {order.items.map((it: any) => (
                 <div key={it.id} className="flex items-center justify-between text-secondary">
-                  <span>{it.productName} · {it.variantLabel} × {it.quantity}</span>
+                  <span>{it.productName} · {it.variantLabel}{it.weightKg != null ? '' : ` × ${it.quantity}`}</span>
                   <span className="text-primary font-medium">{fmtKsh(it.lineTotal)}</span>
                 </div>
               ))}

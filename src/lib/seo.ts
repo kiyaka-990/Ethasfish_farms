@@ -338,7 +338,7 @@ const FALLBACK_CATALOG_PRODUCTS: CatalogProduct[] = [
     description:
       'Gutted and scaled fresh Nile Tilapia from Lake Victoria offshore cages in Kisumu. Hormone-free, chemical-free, and zero-plastic packed.',
     variants: [
-      { label: '1kg', priceKsh: 380, stock: 50 }
+      { label: '1kg', priceKsh: 300, stock: 50 }
     ]
   },
   {
@@ -605,7 +605,7 @@ export const SHOP_FAQS: FaqItem[] = [
   {
     question: 'What sizes and prices of fresh tilapia are available to order?',
     answer:
-      'Fresh tilapia is sold by the kilogram: Whole gutted and scaled Nile tilapia is KSh 380 per kg (~380g per fish, about 2–3 fish per kg), and Boneless Filleted Tilapia (~150g per fillet, about 6–7 fillets per kg) is KSh 1,500 per kg. Certified 3–5cm fingerlings are KSh 2,000 for 100, KSh 8,500 for 500, and KSh 15,000 for 1,000; floating feeds are KSh 6,000 (Starter 25kg), KSh 5,000 (Grower 25kg), KSh 4,500 (Finisher 25kg), and KSh 12,000 (Bulk 50kg).'
+      'Fresh tilapia is sold by the kilogram: Whole gutted and scaled Nile tilapia is KSh 300 per kg (~380g per fish, about 2–3 fish per kg), and Boneless Filleted Tilapia (~150g per fillet, about 6–7 fillets per kg) is KSh 1,500 per kg. Certified 3–5cm fingerlings are KSh 2,000 for 100, KSh 8,500 for 500, and KSh 15,000 for 1,000; floating feeds are KSh 6,000 (Starter 25kg), KSh 5,000 (Grower 25kg), KSh 4,500 (Finisher 25kg), and KSh 12,000 (Bulk 50kg).'
   },
   {
     question: 'Can I order fish fingerlings and floating fish feeds in the same shop?',

@@ -36,8 +36,10 @@ function validateVariantInput(input: {
       ? 'Price cannot be negative'
       : 'Price must be at least KSh 1 (set the price before saving this product)';
   }
-  if (!Number.isInteger(input.stock) || input.stock < 0 || input.stock > MAX_STOCK) {
-    return 'Stock must be a whole number of 0 or more';
+  // Whole tilapia stock is tracked in kilograms (decimals allowed), so any
+  // variant may hold a fractional stock value.
+  if (!Number.isFinite(input.stock) || input.stock < 0 || input.stock > MAX_STOCK) {
+    return 'Stock must be 0 or more';
   }
   return null;
 }
@@ -101,7 +103,7 @@ export async function PATCH(req: NextRequest) {
         ? existing.pieces
         : Number(body.pieces);
       const priceKsh = Number(body.priceKsh);
-      const stock = Number(body.stock);
+      const stock = Math.round(Number(body.stock) * 1000) / 1000;
       const active = body.active === undefined ? existing.active : Boolean(body.active);
 
       const input = { productType: existing.product.type, label, weight, perItem: perItemRaw || null, pieces, priceKsh, stock };
@@ -154,7 +156,7 @@ export async function POST(req: NextRequest) {
       const perItemRaw = typeof body.perItem === 'string' ? body.perItem.trim() : '';
       const pieces = Number(body.pieces);
       const priceKsh = Number(body.priceKsh);
-      const stock = Number(body.stock);
+      const stock = Math.round(Number(body.stock) * 1000) / 1000;
 
       const input = { productType: product.type, label, weight, perItem: perItemRaw || null, pieces, priceKsh, stock };
       const validationError = validateVariantInput(input);

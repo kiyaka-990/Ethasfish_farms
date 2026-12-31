@@ -12,10 +12,16 @@ import {
   savePosPrices,
   type PosCatalog
 } from '@/lib/pos';
+import { kgForAmount, amountForKg, roundKg, formatKg } from '@/lib/pos-pricing';
 
 export const dynamic = 'force-dynamic';
 
-interface CartItemInput { variantId: string; quantity: number; }
+// Whole tilapia lines carry the amount paid (amountKsh) or the weight in kg
+// (weightKg); every other product carries a whole-number quantity.
+interface CartItemInput { variantId: string; quantity?: number; weightKg?: number; amountKsh?: number; }
+
+/** A business-rule failure inside a sale (e.g. stock ran out mid-transaction). */
+class SaleError extends Error {}
 
 // Staff-level read: the till catalog priced for the selected selling point
 // (farm gate or an outlet), plus the VAT rate, the list of selling points
@@ -133,22 +139,23 @@ export async function POST(req: NextRequest) {
       catch { return NextResponse.json({ error: 'Invalid Kenyan phone number' }, { status: 400 }); }
     }
 
-    // Quantities must be positive whole numbers - negative/NaN values would
-    // corrupt the sale total and increment stock instead of decrementing it.
-    const requested = new Map<string, number>();
-    for (const item of items as CartItemInput[]) {
+    // Cart validation. Whole tilapia is sold by weight: the line carries the
+    // amount the customer pays (amountKsh) or the weight in kg (weightKg), and
+    // the server derives the kilograms from ITS OWN price per kg. Every other
+    // product is still sold in positive whole units.
+    const rawItems = items as CartItemInput[];
+    if (rawItems.length > 100) {
+      return NextResponse.json({ error: 'Too many items in one sale' }, { status: 400 });
+    }
+    const variantIds: string[] = [];
+    for (const item of rawItems) {
       const variantId = item?.variantId;
-      const quantity = item?.quantity;
       if (typeof variantId !== 'string' || !variantId) {
         return NextResponse.json({ error: 'Invalid cart item' }, { status: 400 });
       }
-      if (!Number.isInteger(quantity) || quantity < 1) {
-        return NextResponse.json({ error: 'Quantity must be a positive whole number' }, { status: 400 });
-      }
-      requested.set(variantId, (requested.get(variantId) || 0) + quantity);
+      if (!variantIds.includes(variantId)) variantIds.push(variantId);
     }
 
-    const variantIds = [...requested.keys()];
     const [variants, overrides] = await Promise.all([
       prisma.productVariant.findMany({
         where: { id: { in: variantIds }, active: true },
@@ -162,15 +169,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Some items are unavailable' }, { status: 400 });
     }
     const overrideMap = new Map(overrides.map((o) => [o.variantId, o.priceKsh]));
+    const variantById = new Map(variants.map((v) => [v.id, v]));
+
+    const MAX_SALE_KSH = 100_000_000;
+    const MAX_WEIGHT_KG = 1_000_000;
 
     let subtotal = 0;
+    const requested = new Map<string, number>(); // variantId -> total units (or kg for whole tilapia)
     const orderItemData: {
       productId: string; variantId: string; productName: string; variantLabel: string;
-      unitPrice: number; quantity: number; lineTotal: number;
+      unitPrice: number; quantity: number; weightKg: number | null; lineTotal: number;
     }[] = [];
-    for (const [variantId, quantity] of requested) {
-      const v = variants.find(x => x.id === variantId);
-      if (!v) return NextResponse.json({ error: 'Some items are unavailable' }, { status: 400 });
+
+    for (const item of rawItems) {
+      const v = variantById.get(item.variantId)!;
       if (!v.product.active) {
         return NextResponse.json({ error: `${v.product.name} is not available for sale` }, { status: 400 });
       }
@@ -183,11 +195,64 @@ export async function POST(req: NextRequest) {
       if (unitPrice <= 0) {
         return NextResponse.json({ error: `${v.product.name} (${v.label}) has no price set yet — set a price before selling it` }, { status: 400 });
       }
-      if (v.stock < quantity) {
-        return NextResponse.json({ error: `Insufficient stock for ${v.product.name} ${v.label}` }, { status: 400 });
+
+      if (v.product.type === 'whole') {
+        // Weighed sale: work out kg from the money taken (or from the kg given).
+        let amountKsh: number;
+        if (item.amountKsh !== undefined && item.amountKsh !== null) {
+          amountKsh = Number(item.amountKsh);
+          if (!Number.isInteger(amountKsh) || amountKsh <= 0 || amountKsh > MAX_SALE_KSH) {
+            return NextResponse.json({ error: `Enter a valid amount paid for ${v.product.name}` }, { status: 400 });
+          }
+        } else if (item.weightKg !== undefined && item.weightKg !== null) {
+          const weight = Number(item.weightKg);
+          if (!Number.isFinite(weight) || weight <= 0 || weight > MAX_WEIGHT_KG) {
+            return NextResponse.json({ error: `Enter a valid weight in kg for ${v.product.name}` }, { status: 400 });
+          }
+          amountKsh = amountForKg(roundKg(weight), unitPrice);
+          if (amountKsh <= 0) {
+            return NextResponse.json({ error: `Enter a valid weight in kg for ${v.product.name}` }, { status: 400 });
+          }
+        } else if (item.quantity !== undefined && item.quantity !== null) {
+          // Plain "1 kg" tap: quantity means kilograms for whole tilapia.
+          const weight = Number(item.quantity);
+          if (!Number.isFinite(weight) || weight <= 0 || weight > MAX_WEIGHT_KG) {
+            return NextResponse.json({ error: `Enter a valid weight in kg for ${v.product.name}` }, { status: 400 });
+          }
+          amountKsh = amountForKg(roundKg(weight), unitPrice);
+          if (amountKsh <= 0) {
+            return NextResponse.json({ error: `Enter a valid weight in kg for ${v.product.name}` }, { status: 400 });
+          }
+        } else {
+          return NextResponse.json({ error: `Enter the amount or weight sold for ${v.product.name}` }, { status: 400 });
+        }
+        // kg is always derived from the amount charged, so stock and money agree.
+        const weightKg = kgForAmount(amountKsh, unitPrice);
+        if (!(weightKg > 0)) {
+          return NextResponse.json({ error: `Enter a valid amount paid for ${v.product.name}` }, { status: 400 });
+        }
+        subtotal += amountKsh;
+        requested.set(v.id, roundKg((requested.get(v.id) ?? 0) + weightKg));
+        orderItemData.push({
+          productId: v.productId,
+          variantId: v.id,
+          productName: v.product.name,
+          variantLabel: `${formatKg(weightKg)} kg @ ${fmtKsh(unitPrice)}/kg`,
+          unitPrice,
+          quantity: 1,
+          weightKg,
+          lineTotal: amountKsh
+        });
+        continue;
+      }
+
+      const quantity = Number(item.quantity);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100_000) {
+        return NextResponse.json({ error: 'Quantity must be a positive whole number' }, { status: 400 });
       }
       const line = unitPrice * quantity;
       subtotal += line;
+      requested.set(v.id, (requested.get(v.id) ?? 0) + quantity);
       orderItemData.push({
         productId: v.productId,
         variantId: v.id,
@@ -195,14 +260,30 @@ export async function POST(req: NextRequest) {
         variantLabel: v.label,
         unitPrice,
         quantity,
+        weightKg: null,
         lineTotal: line
       });
     }
 
-    const total = subtotal;
-    if (paymentMethod === 'cash' && (typeof cashReceived !== 'number' || cashReceived < total)) {
-      return NextResponse.json({ error: 'Cash received must cover the total' }, { status: 400 });
+    // Stock check up front (the transaction re-checks under the write lock).
+    for (const [variantId, needed] of requested) {
+      const v = variantById.get(variantId)!;
+      if (v.stock + 1e-9 < needed) {
+        const isKg = v.product.type === 'whole';
+        const stockText = isKg ? `${formatKg(v.stock)} kg` : `${Math.floor(v.stock)} unit${Math.floor(v.stock) === 1 ? '' : 's'}`;
+        return NextResponse.json({ error: `Insufficient stock for ${v.product.name} ${v.label} — only ${stockText} left` }, { status: 400 });
+      }
     }
+
+    const total = subtotal;
+    let cashGiven: number | null = null;
+    if (paymentMethod === 'cash') {
+      cashGiven = Number(cashReceived);
+      if (!Number.isInteger(cashGiven) || cashGiven < total || cashGiven > MAX_SALE_KSH) {
+        return NextResponse.json({ error: 'Cash received must cover the total' }, { status: 400 });
+      }
+    }
+    const changeDue = cashGiven != null ? cashGiven - total : null;
     // Credit POS sales require a named customer (checked above); make sure
     // the phone normalized OK before anything is written.
     if (paymentMethod === 'credit' && !normalPhone) {
@@ -235,6 +316,8 @@ export async function POST(req: NextRequest) {
           status: paymentMethod === 'credit' ? 'pending' : 'paid',
           paymentStatus: paymentMethod === 'credit' ? 'unpaid' : 'paid',
           paymentMethod,
+          cashReceived: paymentMethod === 'cash' ? cashGiven : null,
+          changeDue: paymentMethod === 'cash' ? changeDue : null,
           mpesaRef: paymentMethod === 'mpesa' ? mpesaRef.trim() : null,
           mpesaPaybill: paymentMethod === 'mpesa' ? paybill : null,
           mpesaAccount: mpesaAccountUsed,
@@ -255,11 +338,19 @@ export async function POST(req: NextRequest) {
         },
         include: { items: true }
       });
-      for (const [variantId, quantity] of requested) {
-        await tx.productVariant.update({
-          where: { id: variantId },
-          data: { stock: { decrement: quantity } }
-        });
+      // Deduct stock in the same transaction: kg (decimals) for whole tilapia,
+      // whole units for everything else. Re-read inside the transaction so two
+      // tills can never both sell the same last kilogram.
+      for (const [variantId, needed] of requested) {
+        const v = variantById.get(variantId)!;
+        const fresh = await tx.productVariant.findUnique({ where: { id: variantId }, select: { stock: true } });
+        if (!fresh || fresh.stock + 1e-9 < needed) {
+          throw new SaleError(`Insufficient stock for ${v.product.name} ${v.label}`);
+        }
+        const remaining = v.product.type === 'whole'
+          ? Math.max(0, roundKg(fresh.stock - needed))
+          : Math.max(0, Math.round(fresh.stock - needed));
+        await tx.productVariant.update({ where: { id: variantId }, data: { stock: remaining } });
       }
       return created;
     });
@@ -288,11 +379,15 @@ export async function POST(req: NextRequest) {
         variantLabel: i.variantLabel,
         quantity: i.quantity,
         lineTotal: i.lineTotal,
-        weight: variants.find(v => v.id === i.variantId)?.weight
+        weight: variants.find(v => v.id === i.variantId)?.weight,
+        weightKg: i.weightKg,
+        unitPrice: i.unitPrice
       })),
       subtotal: order.subtotal,
       deliveryFee: 0,
       total: order.total,
+      cashReceived: order.cashReceived,
+      changeDue: order.changeDue,
       mpesaRef: order.mpesaRef,
       mpesaPaybill: order.mpesaPaybill,
       mpesaAccount: order.mpesaAccount,
@@ -306,6 +401,9 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     if (e instanceof Unauthorized || e instanceof Forbidden) {
       return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
+    }
+    if (e instanceof SaleError) {
+      return NextResponse.json({ error: e.message }, { status: 400 });
     }
     console.error('POS sale error:', e);
     return NextResponse.json({ error: e.message || 'Failed to complete sale' }, { status: 500 });

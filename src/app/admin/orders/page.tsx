@@ -205,7 +205,7 @@ export default function AdminOrdersPage() {
               <div className="space-y-1 mb-4 text-xs">
                 {o.items.map((it: any) => (
                   <div key={it.id} className="flex items-center justify-between text-secondary">
-                    <span>{it.productName} · {it.variantLabel} × {it.quantity}</span>
+                    <span>{it.productName} · {it.variantLabel}{it.weightKg != null ? '' : ` × ${it.quantity}`}</span>
                     <span>{fmtKsh(it.lineTotal)}</span>
                   </div>
                 ))}

@@ -1,23 +1,26 @@
 // Point-of-sale pricing by selling point.
 //
-// The farm gate (Othany) sells at the catalog price - currently KSh 380 per
-// kg for whole tilapia. Outlets (Kisumu, Nairobi, or any added later) sell
-// whole tilapia at KSh 400 per kg by default, and admins can override the
-// price of any product/variant at any selling point ("prices will vary").
+// Whole tilapia is sold by weight at the till. Defaults: farm gate (Othany)
+// KSh 300 per kg, outlets (Kisumu, Nairobi, or any added later) KSh 400 per
+// kg. Admins can override the price of any product/variant at any selling
+// point from the till ("prices will vary"). Other products use the catalog
+// price unless overridden.
 //
 // Resolution order for a variant at a location:
 //   1. PosPrice override for (location, variant), if one was saved
-//   2. Outlet default for whole tilapia (KSh 400/kg) when at an outlet
-//   3. The catalog price (farm gate price)
+//   2. Whole-tilapia default: KSh 300/kg at the farm, KSh 400/kg at outlets
+//   3. The catalog price (online shop price)
 import { prisma } from './prisma';
 import { logActivity } from './audit';
 import { ensureDefaultOutlets, type StockActor } from './stock';
 import { getTaxSettings } from './settings';
 import { farmPaybillFromSettings, normalizePaybill } from './paybill';
+import { FARM_WHOLE_PRICE, OUTLET_WHOLE_PRICE } from './pos-pricing';
 
 export const FARM_LOCATION_KEY = 'farm';
 export const FARM_LOCATION_NAME = 'Farm (Othany)';
-export const DEFAULT_OUTLET_WHOLE_PRICE = 400;
+export const DEFAULT_FARM_WHOLE_PRICE = FARM_WHOLE_PRICE;
+export const DEFAULT_OUTLET_WHOLE_PRICE = OUTLET_WHOLE_PRICE;
 
 export interface PosLocation {
   key: string; // "farm" or Outlet.id
@@ -85,7 +88,9 @@ export function effectivePosPrice(
   overridePriceKsh?: number | null
 ): number {
   if (typeof overridePriceKsh === 'number' && overridePriceKsh > 0) return overridePriceKsh;
-  if (locationKind === 'outlet' && productType === 'whole') return DEFAULT_OUTLET_WHOLE_PRICE;
+  if (productType === 'whole') {
+    return locationKind === 'outlet' ? DEFAULT_OUTLET_WHOLE_PRICE : DEFAULT_FARM_WHOLE_PRICE;
+  }
   return basePriceKsh;
 }
 

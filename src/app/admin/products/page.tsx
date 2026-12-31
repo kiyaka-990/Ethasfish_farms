@@ -20,7 +20,8 @@ function validateVariantDraft(productType: string, v: any): string | null {
       ? 'Price cannot be negative'
       : 'Price must be at least KSh 1 — unpriced products cannot be sold';
   }
-  if (!Number.isInteger(Number(v.stock)) || Number(v.stock) < 0) return 'Stock must be a whole number of 0 or more';
+  const stock = Number(v.stock);
+  if (!Number.isFinite(stock) || stock < 0) return 'Stock must be 0 or more (decimals allowed - whole tilapia stock is in kg)';
   return null;
 }
 
@@ -238,8 +239,8 @@ export default function AdminProductsPage() {
                       <input type="number" min={0} className="input-glass !py-2 text-sm font-semibold" value={v.priceKsh} onChange={e => update(p.id, v.id, 'priceKsh', parseInt(e.target.value, 10) || 0)} />
                     </div>
                     <div className="sm:col-span-1">
-                      <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Stock</label>
-                      <input type="number" min={0} className="input-glass !py-2 text-sm" value={v.stock} onChange={e => update(p.id, v.id, 'stock', parseInt(e.target.value, 10) || 0)} />
+                      <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">{p.type === 'whole' ? 'Stock (kg)' : 'Stock'}</label>
+                      <input type="number" min={0} step="0.001" className="input-glass !py-2 text-sm" value={v.stock} onChange={e => update(p.id, v.id, 'stock', parseFloat(e.target.value) || 0)} />
                     </div>
                     <div className="sm:col-span-2 space-y-1.5">
                       <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-muted">
@@ -276,7 +277,7 @@ export default function AdminProductsPage() {
                     <input type="number" min={0} className="input-glass !py-2 text-sm" placeholder="Price" value={newVariant[p.id]?.priceKsh || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), priceKsh: parseInt(e.target.value, 10) || 0 } }))} />
                   </div>
                   <div className="sm:col-span-1">
-                    <input type="number" min={0} className="input-glass !py-2 text-sm" placeholder="Stock" value={newVariant[p.id]?.stock || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), stock: parseInt(e.target.value, 10) || 0 } }))} />
+                    <input type="number" min={0} step="0.001" className="input-glass !py-2 text-sm" placeholder={p.type === 'whole' ? 'Stock (kg)' : 'Stock'} value={newVariant[p.id]?.stock || ''} onChange={e => setNewVariant(nv => ({ ...nv, [p.id]: { ...(nv[p.id] || emptyVariant), stock: parseFloat(e.target.value) || 0 } }))} />
                   </div>
                   <div className="sm:col-span-2">
                     <button onClick={() => addVariant(p)} className="btn-glass !py-2 text-xs w-full">

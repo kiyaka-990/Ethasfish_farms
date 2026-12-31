@@ -78,6 +78,8 @@ export default async function ReceiptPage({ searchParams }: { searchParams: Prom
             {order.mpesaPaybill && <div><span className="text-muted">M-Pesa Paybill ::</span> <span className="text-primary font-mono">{order.mpesaPaybill}</span></div>}
             {order.mpesaAccount && <div><span className="text-muted">M-Pesa Account ::</span> <span className="text-primary font-mono">{order.mpesaAccount}</span></div>}
             {order.mpesaRef && <div><span className="text-muted">M-Pesa Ref ::</span> <span className="text-primary font-mono">{order.mpesaRef}</span></div>}
+            {order.cashReceived != null && <div><span className="text-muted">Cash received ::</span> <span className="text-primary font-semibold">{fmtKsh(order.cashReceived)}</span></div>}
+            {order.changeDue != null && <div><span className="text-muted">Change given ::</span> <span className="text-primary font-semibold">{fmtKsh(order.changeDue)}</span></div>}
           </div>
 
           {/* Items */}
@@ -86,7 +88,9 @@ export default async function ReceiptPage({ searchParams }: { searchParams: Prom
             <div className="space-y-1">
               {order.items.map((it: any) => (
                 <div key={it.id} className="text-primary">
-                  {it.variantLabel} ({it.productName}) × {it.quantity} - {fmtKsh(it.lineTotal)}
+                  {it.weightKg != null
+                    ? `${it.productName} - ${it.variantLabel} = ${fmtKsh(it.lineTotal)}`
+                    : `${it.variantLabel} (${it.productName}) × ${it.quantity} - ${fmtKsh(it.lineTotal)}`}
                 </div>
               ))}
             </div>

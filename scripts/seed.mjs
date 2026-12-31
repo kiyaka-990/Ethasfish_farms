@@ -29,7 +29,7 @@ async function main() {
       badge: 'Best Seller',
       sortOrder: 1,
       variants: [
-        { label: '1kg', pieces: 1, weight: '1kg', perItem: '~380g per fish (about 2–3 fish per kg)', priceKsh: 380, stock: 50, sortOrder: 1 }
+        { label: '1kg', pieces: 1, weight: '1kg', perItem: '~380g per fish (about 2–3 fish per kg)', priceKsh: 300, stock: 50, sortOrder: 1 }
       ]
     },
     {

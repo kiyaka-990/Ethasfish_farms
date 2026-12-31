@@ -61,7 +61,9 @@ export async function POST(req: NextRequest) {
           productName: it.productName,
           variantLabel: it.variantLabel,
           quantity: it.quantity,
-          lineTotal: it.lineTotal
+          lineTotal: it.lineTotal,
+          weightKg: it.weightKg ?? undefined,
+          unitPrice: it.unitPrice
         })),
         subtotal: order.subtotal,
         deliveryFee: order.deliveryFee,
