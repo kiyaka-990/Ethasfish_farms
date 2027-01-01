@@ -371,9 +371,10 @@ model InvoiceItem {
 // Fresh-fish stock is tracked separately from shop ProductVariant stock.
 // Production units are numbered cages, ponds and hatcheries. Each harvest
 // comes from one unit, records its stocking/expected-harvest/actual-harvest
-// dates and a size breakdown (sizes 4, 5 and 6: pieces, kg and pcs/kg),
-// pooled as farm stock, then distributed to outlets and sold there in
-// pieces and/or kilograms. Balances are always derived:
+// dates and the number of pieces counted from that unit (no size grading).
+// Weight in kg is measured if supplied, otherwise estimated from the average
+// piece weight. Stock is pooled as farm stock, distributed to outlets and
+// sold by weight (kg). Balances are always derived:
 //   farm stock   = harvests - distributions
 //   outlet stock = distributions - sales
 model ProductionUnit {
@@ -416,32 +417,17 @@ model Harvest {
   stockDate           DateTime?         // when the fish were stocked into the unit
   expectedHarvestDate DateTime?         // planned harvest date
   harvestDate         DateTime          @default(now()) // actual day + time of harvest
-  pieces              Int               // total counted fish (sum of sizes)
-  weightKg            Float             // total weight in kg (sum of sizes)
+  pieces              Int               // total pieces counted from the unit (no size breakdown)
+  weightKg            Float             // total weight in kg (measured or estimated)
+  weightEstimated     Boolean           @default(false) // true when weightKg was estimated from average piece weight
   note                String?
   recordedBy          String?           // StaffProfile.name or agent name
-  sizes               HarvestSize[]
   createdAt           DateTime          @default(now())
 
   @@index([sourceType, sourceNumber])
   @@index([unitId])
   @@index([harvestDate])
   @@index([createdAt])
-}
-
-// Per-size line of a harvest: size 4, 5 or 6, counted pieces and weight
-// (kg), with the derived quantity per kg (pieces / kg).
-model HarvestSize {
-  id        String  @id @default(cuid())
-  harvestId String
-  harvest   Harvest @relation(fields: [harvestId], references: [id], onDelete: Cascade)
-  size      Int // 4 | 5 | 6
-  pieces    Int
-  weightKg  Float
-  pcsPerKg  Float? // pieces per kg (quantity per kg)
-
-  @@unique([harvestId, size])
-  @@index([harvestId])
 }
 
 model StockDistribution {
@@ -463,9 +449,9 @@ model OutletSale {
   id         String   @id @default(cuid())
   outletId   String
   outlet     Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
-  pieces     Int      @default(0) // sold by count...
-  weightKg   Float    @default(0) // ...and/or by weight
-  estimated  Boolean  @default(false) // true when kg (or pieces) was derived from average weight, not weighed
+  pieces     Int      @default(0) // pieces sold (derived from kg when unknown)
+  weightKg   Float    @default(0) // weight sold in kg (outlets sell per kg)
+  estimated  Boolean  @default(false) // true when pieces (or kg) was derived from average weight, not counted/weighed
   amountKsh  Int      @default(0) // cash taken at the outlet
   channel    String   @default("counter") // counter | wholesale | mobile | market
   note       String?

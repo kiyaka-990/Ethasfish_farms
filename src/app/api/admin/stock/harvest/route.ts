@@ -8,7 +8,7 @@ function actorOf(staff: { clerkUserId: string; name: string }): StockActor {
   return { type: 'staff', id: staff.clerkUserId, name: staff.name };
 }
 
-// List recent harvests with their size breakdown (staff).
+// List recent harvests (pieces counted per unit - no size breakdown) (staff).
 export async function GET(req: NextRequest) {
   try {
     await requireStaff();
@@ -20,8 +20,9 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// Record a harvest from a unit: sizes 4/5/6 (pieces + kg or pcs/kg),
-// stock date, expected harvest date, actual harvest date + time.
+// Record a harvest from a unit: pieces counted (no sizes) + optional total
+// weight in kg (blank = estimated from average piece weight), stock date,
+// expected harvest date, actual harvest date + time.
 export async function POST(req: NextRequest) {
   try {
     const staff = await requireStaff();
@@ -34,7 +35,8 @@ export async function POST(req: NextRequest) {
         stockDate: body.stockDate,
         expectedHarvestDate: body.expectedHarvestDate,
         harvestDate: body.harvestDate,
-        sizes: body.sizes,
+        pieces: body.pieces,
+        weightKg: body.weightKg,
         note: body.note
       },
       actorOf(staff)

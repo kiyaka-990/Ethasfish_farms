@@ -52,9 +52,8 @@ export default function AdminStockPage() {
   const [dKg, setDKg] = useState('');
   const [dNote, setDNote] = useState('');
 
-  // Sale form
+  // Sale form (outlets sell by weight in kg)
   const [saleOutlet, setSaleOutlet] = useState('');
-  const [sPieces, setSPieces] = useState('');
   const [sKg, setSKg] = useState('');
   const [sAmount, setSAmount] = useState('');
   const [sChannel, setSChannel] = useState('counter');
@@ -70,7 +69,7 @@ export default function AdminStockPage() {
 
   // Stockist chat
   const [messages, setMessages] = useState<Msg[]>([
-    { role: 'bot', content: "Hi - I'm the stockist agent. Ask me about farm or outlet stock, or tell me to record a harvest (per cage/pond/hatchery with sizes 4, 5 or 6), a send-out, or an outlet sale." }
+    { role: 'bot', content: "Hi - I'm the stockist agent. Ask me about farm or outlet stock, or tell me to record a harvest by pieces counted from a cage/pond/hatchery (no sizes), a send-out, or an outlet sale by kg." }
   ]);
   const [input, setInput] = useState('');
   const [chatting, setChatting] = useState(false);
@@ -146,18 +145,17 @@ export default function AdminStockPage() {
   }
 
   async function submitSale() {
-    const pieces = Number(sPieces) || 0;
     const kg = Number(sKg) || 0;
     const amount = Number(sAmount) || 0;
     if (!saleOutlet) return toast.error('Pick an outlet');
-    if (!pieces && !kg) return toast.error('Enter pieces and/or weight sold');
+    if (kg <= 0) return toast.error('Enter the weight sold in kg');
     if (!amount) return toast.error('Enter the cash taken');
     const ok = await post('/api/admin/stock/sale', {
-      outlet: saleOutlet, pieces, weightKg: kg, amountKsh: amount, channel: sChannel, note: sNote || null
+      outlet: saleOutlet, pieces: 0, weightKg: kg, amountKsh: amount, channel: sChannel, note: sNote || null
     });
     if (ok) {
-      toast.success(`Sale recorded at ${saleOutlet} - ${fmtKsh(amount)}`);
-      setSPieces(''); setSKg(''); setSAmount(''); setSNote('');
+      toast.success(`Sale recorded at ${saleOutlet} - ${kg} kg · ${fmtKsh(amount)}`);
+      setSKg(''); setSAmount(''); setSNote('');
       load();
     }
   }
@@ -226,7 +224,7 @@ export default function AdminStockPage() {
           <Fish className="w-6 h-6 text-[var(--accent)]" /> Stock
         </h1>
         <p className="text-sm text-muted mt-1">
-          Per-cage, per-pond and per-hatchery harvests (stock date, expected harvest, sizes 4/5/6, pieces and quantity per kg), farm stock, outlet deliveries and outlet sales.
+          Per-cage, per-pond and per-hatchery harvests by pieces counted (no sizes), farm stock, outlet deliveries and per-kg outlet sales.
         </p>
       </div>
 
@@ -271,7 +269,7 @@ export default function AdminStockPage() {
         <div className="glass-strong rounded-2xl p-5">
           <p className="text-[11px] uppercase tracking-wider text-muted">Average Weight</p>
           <p className="font-display text-xl font-bold text-primary mt-1">{snap.avgWeightKg || 0} kg</p>
-          <p className="text-xs text-secondary mt-0.5">per piece - derives missing pieces/kg</p>
+          <p className="text-xs text-secondary mt-0.5">per piece - estimates kg from pieces counted</p>
         </div>
       </div>
 
@@ -342,9 +340,7 @@ export default function AdminStockPage() {
                   <select className="input-glass" value={sChannel} onChange={e => setSChannel(e.target.value)}>
                     {CHANNELS.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
-                  <input type="number" min={0} className="input-glass" placeholder="Pieces sold"
-                    value={sPieces} onChange={e => setSPieces(e.target.value)} />
-                  <input type="number" min={0} step="0.1" className="input-glass" placeholder="Weight sold (kg)"
+                  <input type="number" min={0} step="0.1" required className="input-glass" placeholder="Weight sold (kg) *"
                     value={sKg} onChange={e => setSKg(e.target.value)} />
                   <input type="number" min={0} className="input-glass" placeholder="Cash taken (KSh) *"
                     value={sAmount} onChange={e => setSAmount(e.target.value)} />
@@ -352,7 +348,7 @@ export default function AdminStockPage() {
                     value={sNote} onChange={e => setSNote(e.target.value)} />
                 </div>
                 <p className="text-xs text-muted">
-                  Sell by pieces, by kg, or both - the missing dimension is derived from the average weight. Stock can&apos;t go negative at the outlet.
+                  Outlets sell per kg - pieces sold are estimated from the {snap.avgWeightKg || 'current'} kg average piece weight. Stock can&apos;t go negative at the outlet.
                   For counter sales that should also deduct product stock, use the <a href="/admin/pos" className="text-[var(--accent)] hover:underline">Point of Sale</a>.
                 </p>
                 <button onClick={submitSale} disabled={saving} className="btn-primary">

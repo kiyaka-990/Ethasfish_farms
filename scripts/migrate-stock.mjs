@@ -1,11 +1,9 @@
 // Idempotent backfill for the per-unit fish-stock model.
 //
-// Run after `prisma db push` creates ProductionUnit / HarvestSize and the new
-// Harvest columns. Legacy harvest rows had no unit, no size breakdown and no
-// explicit harvest time:
+// Run after `prisma db push` creates ProductionUnit and the new Harvest
+// columns. Legacy harvest rows had no unit:
 //   - every distinct legacy sourceType + sourceNumber becomes a ProductionUnit
 //   - the harvest is linked to that unit
-//   - harvestDate is anchored to createdAt (the time it was actually recorded)
 // Safe to run repeatedly; a second run changes nothing.
 import { PrismaClient } from '@prisma/client';
 
@@ -18,10 +16,7 @@ async function main() {
       id: true,
       unitId: true,
       sourceType: true,
-      sourceNumber: true,
-      createdAt: true,
-      harvestDate: true,
-      sizes: { select: { id: true }, take: 1 }
+      sourceNumber: true
     }
   });
   if (harvests.length === 0) {
@@ -31,7 +26,6 @@ async function main() {
 
   const unitCache = new Map();
   let linked = 0;
-  let redated = 0;
   let normalized = 0;
 
   async function getUnitId(type, number) {
@@ -62,21 +56,13 @@ async function main() {
       data.sourceNumber = number;
       normalized++;
     }
-    if (h.sizes.length === 0) {
-      const created = new Date(h.createdAt);
-      const current = h.harvestDate ? new Date(h.harvestDate).getTime() : 0;
-      if (Math.abs(current - created.getTime()) > 60_000) {
-        data.harvestDate = created;
-        redated++;
-      }
-    }
     if (Object.keys(data).length > 0) {
       await prisma.harvest.update({ where: { id: h.id }, data });
     }
   }
 
   console.log(
-    `[migrate-stock] checked ${harvests.length} harvests: linked ${linked}, normalized ${normalized}, re-dated ${redated}`
+    `[migrate-stock] checked ${harvests.length} harvests: linked ${linked}, normalized ${normalized}`
   );
 }
 

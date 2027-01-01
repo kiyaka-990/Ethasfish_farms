@@ -1,11 +1,13 @@
 // Fish-stock domain: production units (numbered cages, ponds, hatcheries)
-// -> harvests (with size breakdown 4/5/6 and scheduling dates) -> farm
+// -> harvests (pieces counted from the unit, no size grading) -> farm
 // stock -> distribution to outlets -> sales at each outlet.
 //
-// Every harvest belongs to one production unit and is counted in pieces
-// AND weighed in kg. For each size (4, 5, 6) we store pieces, total kg and
-// the derived quantity per kg (pieces / kg). We also keep the stocking
-// date, expected harvest date and the actual harvest date + time.
+// Stock-taking counts the NUMBER OF PIECES taken from a cage/pond/hatchery;
+// there is no size (4/5/6) breakdown. Selling is by weight (kg). If a harvest
+// was not weighed, its kg is estimated from the prevailing average weight of
+// one food-fish piece (DEFAULT_PIECE_WEIGHT_KG until a weighed harvest exists).
+// We also keep the stocking date, expected harvest date and the actual harvest
+// date + time.
 //
 // Balances are never stored - they are always derived from the event
 // tables, so a missed write can never leave a stale counter behind:
@@ -31,9 +33,12 @@ export const SOURCE_LABELS: Record<SourceType, string> = {
   hatchery: 'Hatchery'
 };
 
-/** Fish size grades recorded on every harvest. */
-export const HARVEST_SIZES = [4, 5, 6] as const;
-export type HarvestSizeGrade = (typeof HARVEST_SIZES)[number];
+/**
+ * Average weight of one food-fish piece (kg) used to estimate harvest weight
+ * when staff only count pieces. Grounded in the catalog's ~380 g per whole
+ * tilapia; replaced by the measured average as soon as weighed harvests exist.
+ */
+export const DEFAULT_PIECE_WEIGHT_KG = 0.38;
 
 /** Context in which a stock record is written (a signed-in staff member or an agent). */
 export interface StockActor {
@@ -43,13 +48,6 @@ export interface StockActor {
 }
 
 export type StockResult<T> = { ok: true; record: T } | { ok: false; error: string };
-
-export interface SizeBreakdown {
-  size: number;
-  pieces: number;
-  weightKg: number;
-  pcsPerKg: number; // quantity per kg = pieces / kg
-}
 
 /** A production unit (cage, pond or hatchery) with its harvest roll-up. */
 export interface UnitStock {
@@ -69,8 +67,6 @@ export interface UnitStock {
   lastHarvestAt: string | null;
   lastHarvestPieces: number;
   lastHarvestKg: number;
-  lastSizes: SizeBreakdown[];
-  sizeTotals: SizeBreakdown[];
   avgWeightKg: number;
   createdAt: string;
   updatedAt: string;
@@ -87,12 +83,12 @@ export interface HarvestRecord {
   stockDate: string | null;
   expectedHarvestDate: string | null;
   harvestDate: string; // ISO datetime of the actual harvest
-  pieces: number;
-  weightKg: number;
-  avgPcsPerKg: number;
+  pieces: number; // pieces counted from the unit (no sizes)
+  weightKg: number; // measured total, or estimated from the average piece weight
+  weightEstimated: boolean;
+  avgWeightKg: number; // kg per piece
   note: string | null;
   recordedBy: string | null;
-  sizes: SizeBreakdown[];
   createdAt: string;
 }
 
@@ -137,7 +133,7 @@ export interface StockSnapshot {
   lowStock: { count: number; outlets: OutletStock[] };
   /** All production units (active and inactive), with their harvest roll-ups. */
   units: UnitStock[];
-  /** Most recent harvests with their size breakdown. */
+  /** Most recent harvests (pieces counted per unit). */
   harvests: HarvestRecord[];
 }
 
@@ -187,17 +183,6 @@ function sortUnits<T extends { type: string; number: string }>(units: T[]): T[] 
   });
 }
 
-function normalizeSizeRows(sizes: { size: number; pieces: number; weightKg: number; pcsPerKg?: number | null }[]): SizeBreakdown[] {
-  return [...sizes]
-    .map((s) => {
-      const pieces = Math.max(0, Math.round(s.pieces));
-      const weightKg = r3(Math.max(0, s.weightKg));
-      const pcsPerKg = weightKg > 0 ? r2(pieces / weightKg) : r2(s.pcsPerKg ?? 0);
-      return { size: Number(s.size), pieces, weightKg, pcsPerKg };
-    })
-    .sort((a, b) => a.size - b.size);
-}
-
 function toHarvestRecord(h: {
   id: string;
   unitId: string | null;
@@ -208,10 +193,10 @@ function toHarvestRecord(h: {
   harvestDate: Date;
   pieces: number;
   weightKg: number;
+  weightEstimated: boolean;
   note: string | null;
   recordedBy: string | null;
   createdAt: Date;
-  sizes: { size: number; pieces: number; weightKg: number; pcsPerKg: number | null }[];
   unit?: { name: string | null } | null;
 }): HarvestRecord {
   return {
@@ -226,10 +211,10 @@ function toHarvestRecord(h: {
     harvestDate: h.harvestDate.toISOString(),
     pieces: h.pieces,
     weightKg: r3(h.weightKg),
-    avgPcsPerKg: h.weightKg > 0 ? r2(h.pieces / h.weightKg) : 0,
+    weightEstimated: h.weightEstimated,
+    avgWeightKg: h.pieces > 0 ? r3(h.weightKg / h.pieces) : 0,
     note: h.note,
     recordedBy: h.recordedBy,
-    sizes: normalizeSizeRows(h.sizes),
     createdAt: h.createdAt.toISOString()
   };
 }
@@ -255,7 +240,6 @@ function toUnitStock(
     harvestDate: Date;
     pieces: number;
     weightKg: number;
-    sizes: { size: number; pieces: number; weightKg: number; pcsPerKg: number | null }[];
   }[]
 ): UnitStock {
   const type = coerceUnitType(u.type);
@@ -265,23 +249,6 @@ function toUnitStock(
   const piecesHarvested = mine.reduce((n, h) => n + h.pieces, 0);
   const kgHarvested = r3(mine.reduce((n, h) => n + h.weightKg, 0));
   const latest = mine[0];
-  const totals = new Map<number, { pieces: number; weightKg: number }>();
-  for (const h of mine) {
-    for (const s of h.sizes) {
-      const cur = totals.get(s.size) ?? { pieces: 0, weightKg: 0 };
-      cur.pieces += s.pieces;
-      cur.weightKg += s.weightKg;
-      totals.set(s.size, cur);
-    }
-  }
-  const sizeTotals: SizeBreakdown[] = [...totals.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([size, v]) => ({
-      size,
-      pieces: v.pieces,
-      weightKg: r3(v.weightKg),
-      pcsPerKg: v.weightKg > 0 ? r2(v.pieces / v.weightKg) : 0
-    }));
 
   return {
     id: u.id,
@@ -300,8 +267,6 @@ function toUnitStock(
     lastHarvestAt: latest ? latest.harvestDate.toISOString() : null,
     lastHarvestPieces: latest?.pieces ?? 0,
     lastHarvestKg: latest ? r3(latest.weightKg) : 0,
-    lastSizes: latest ? normalizeSizeRows(latest.sizes) : [],
-    sizeTotals,
     avgWeightKg: piecesHarvested > 0 ? r3(kgHarvested / piecesHarvested) : 0,
     createdAt: u.createdAt.toISOString(),
     updatedAt: u.updatedAt.toISOString()
@@ -312,7 +277,7 @@ export async function listHarvests(limit = 100): Promise<HarvestRecord[]> {
   const rows = await prisma.harvest.findMany({
     orderBy: [{ harvestDate: 'desc' }, { createdAt: 'desc' }],
     take: Math.min(Math.max(limit, 1), 500),
-    include: { sizes: { orderBy: { size: 'asc' } }, unit: { select: { name: true } } }
+    include: { unit: { select: { name: true } } }
   });
   return rows.map(toHarvestRecord);
 }
@@ -327,7 +292,7 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
     prisma.outlet.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
     prisma.harvest.findMany({
       orderBy: [{ harvestDate: 'desc' }, { createdAt: 'desc' }],
-      include: { sizes: { orderBy: { size: 'asc' } }, unit: { select: { name: true } } }
+      include: { unit: { select: { name: true } } }
     }),
     prisma.stockDistribution.aggregate({ _sum: { pieces: true, weightKg: true }, _count: true }),
     prisma.outletSale.aggregate({ _sum: { pieces: true, weightKg: true, amountKsh: true }, _count: true }),
@@ -372,7 +337,7 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
   const foodKg = sources
     .filter((s) => s.sourceType === 'cage' || s.sourceType === 'pond')
     .reduce((n, s) => n + s.kg, 0);
-  const avgWeightKg = foodPieces > 0 ? r3(foodKg / foodPieces) : 0;
+  const avgWeightKg = foodPieces > 0 ? r3(foodKg / foodPieces) : DEFAULT_PIECE_WEIGHT_KG;
 
   const byType = {
     cage: { pieces: 0, kg: 0, units: 0, harvests: 0 },
@@ -489,69 +454,56 @@ export function parseDateInput(value: unknown): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
-export interface HarvestSizeInput {
-  size: number;
-  pieces: number;
-  weightKg?: number;
-  pcsPerKg?: number | null;
+/** Parses the piece count taken from a cage/pond/hatchery (the only stock-taking input). */
+function parseHarvestPieces(value: unknown): StockResult<number> {
+  if (value === undefined || value === null || value === '') {
+    return { ok: false, error: 'Enter the number of pieces counted from the cage/unit.' };
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return { ok: false, error: 'Pieces counted must be greater than 0.' };
+  const pieces = Math.round(n);
+  if (Math.abs(n - pieces) > 0.0001) return { ok: false, error: 'Pieces counted must be a whole number.' };
+  if (pieces > 10_000_000) return { ok: false, error: 'Pieces counted is too large - check the number.' };
+  return { ok: true, record: pieces };
 }
 
-/**
- * Validates the per-size breakdown. Each populated row needs pieces and
- * either a weight in kg or a quantity-per-kg figure; if only qty/kg is
- * given, kg is derived (and vice versa). Returns totals for the harvest.
- */
-function validateSizes(raw: HarvestSizeInput[] | undefined): StockResult<{
-  sizes: SizeBreakdown[];
-  pieces: number;
-  weightKg: number;
-}> {
-  if (!Array.isArray(raw) || raw.length === 0) {
-    return { ok: false, error: 'Record at least one size (4, 5 or 6) with pieces counted.' };
-  }
-  const seen = new Set<number>();
-  const out: SizeBreakdown[] = [];
-  for (const item of raw) {
-    if (!item) continue;
-    const piecesRaw = Number(item.pieces);
-    const pieces = Number.isFinite(piecesRaw) ? Math.round(piecesRaw) : 0;
-    // Blank rows (no pieces) are simply ignored.
-    if (pieces <= 0) continue;
-    const size = Math.round(Number(item.size));
-    if (!(HARVEST_SIZES as readonly number[]).includes(size)) {
-      return { ok: false, error: 'Sizes must be 4, 5 or 6.' };
-    }
-    if (seen.has(size)) return { ok: false, error: `Size ${size} is listed more than once.` };
-    seen.add(size);
+type ParsedHarvestWeight =
+  | { kind: 'absent' }
+  | { kind: 'blank' }
+  | { kind: 'value'; weightKg: number }
+  | { kind: 'error'; error: string };
 
-    const kgRaw = Number(item.weightKg);
-    const pcsRaw = Number(item.pcsPerKg);
-    let weightKg = 0;
-    let pcsPerKg = 0;
-    if (Number.isFinite(kgRaw) && kgRaw > 0) {
-      weightKg = r3(kgRaw);
-      pcsPerKg = r2(pieces / weightKg);
-    } else if (Number.isFinite(pcsRaw) && pcsRaw > 0) {
-      pcsPerKg = r2(pcsRaw);
-      weightKg = r3(pieces / pcsPerKg);
-    } else {
-      return { ok: false, error: `Size ${size}: enter the total kg or the quantity per kg (pcs/kg).` };
-    }
-    if (weightKg <= 0) return { ok: false, error: `Size ${size}: weight must be greater than 0.` };
-    out.push({ size, pieces, weightKg, pcsPerKg });
+/** Optional total weight for a harvest; blank means "estimate from average piece weight". */
+function parseHarvestWeight(value: unknown): ParsedHarvestWeight {
+  if (value === undefined) return { kind: 'absent' };
+  if (value === null || value === '') return { kind: 'blank' };
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) {
+    return { kind: 'error', error: 'Total weight must be greater than 0 kg (or leave it blank to estimate).' };
   }
-  if (out.length === 0) {
-    return { ok: false, error: 'Record at least one size (4, 5 or 6) with pieces counted.' };
-  }
-  out.sort((a, b) => a.size - b.size);
-  return {
-    ok: true,
-    record: {
-      sizes: out,
-      pieces: out.reduce((n, s) => n + s.pieces, 0),
-      weightKg: r3(out.reduce((n, s) => n + s.weightKg, 0))
-    }
-  };
+  if (n > 1_000_000) return { kind: 'error', error: 'Total weight is too large - check the kg value.' };
+  return { kind: 'value', weightKg: r3(n) };
+}
+
+/** Average weight of one food-fish piece from weighed cage/pond harvests. */
+async function prevailingAvgWeightKg(excludeHarvestId?: string): Promise<number> {
+  const agg = await prisma.harvest.aggregate({
+    where: {
+      ...(excludeHarvestId ? { id: { not: excludeHarvestId } } : {}),
+      sourceType: { in: ['cage', 'pond'] },
+      pieces: { gt: 0 },
+      weightKg: { gt: 0 }
+    },
+    _sum: { pieces: true, weightKg: true }
+  });
+  const pieces = agg._sum.pieces ?? 0;
+  const kg = agg._sum.weightKg ?? 0;
+  return pieces > 0 && kg > 0 ? kg / pieces : DEFAULT_PIECE_WEIGHT_KG;
+}
+
+/** Estimated kg for a pieces-only harvest, rounded to 100 g. */
+function estimateHarvestWeightKg(pieces: number, avgWeightKg: number) {
+  return r2(pieces * avgWeightKg);
 }
 
 function parseCapacity(value: unknown): StockResult<number | null> {
@@ -786,7 +738,10 @@ export interface HarvestInput {
   stockDate?: string | Date | null;
   expectedHarvestDate?: string | Date | null;
   harvestDate?: string | Date | null;
-  sizes?: HarvestSizeInput[];
+  /** Pieces counted from the cage/pond/hatchery - the only stock-taking count (no sizes). */
+  pieces?: number | string | null;
+  /** Optional total weight in kg; blank estimates from the average piece weight. */
+  weightKg?: number | string | null;
   note?: string | null;
 }
 
@@ -806,10 +761,8 @@ async function resolveHarvestUnit(input: Pick<HarvestInput, 'unitId' | 'sourceTy
   return { ok: true as const, unit };
 }
 
-function describeSizes(sizes: SizeBreakdown[]) {
-  return sizes
-    .map((s) => `size ${s.size}: ${s.pieces} pcs / ${s.weightKg} kg (${s.pcsPerKg}/kg)`)
-    .join(', ');
+function harvestWeightText(weightKg: number, estimated: boolean) {
+  return estimated ? `~${r2(weightKg)} kg est.` : `${r2(weightKg)} kg`;
 }
 
 export async function recordHarvest(
@@ -824,8 +777,8 @@ export async function recordHarvest(
     label: string;
     pieces: number;
     weightKg: number;
+    weightEstimated: boolean;
     harvestDate: string;
-    sizes: SizeBreakdown[];
   }>
 > {
   const unitRes = await resolveHarvestUnit(input);
@@ -833,9 +786,27 @@ export async function recordHarvest(
   const unit = unitRes.unit;
   const type = coerceUnitType(unit.type);
 
-  const sizesRes = validateSizes(input.sizes);
-  if (!sizesRes.ok) return sizesRes;
-  const { sizes, pieces, weightKg } = sizesRes.record;
+  const piecesRes = parseHarvestPieces(input.pieces);
+  if (!piecesRes.ok) return piecesRes;
+  const pieces = piecesRes.record;
+
+  const weightParsed = parseHarvestWeight(input.weightKg);
+  if (weightParsed.kind === 'error') return { ok: false, error: weightParsed.error };
+  let weightKg: number;
+  let weightEstimated: boolean;
+  if (weightParsed.kind === 'value') {
+    weightKg = weightParsed.weightKg;
+    weightEstimated = false;
+  } else if (type === 'hatchery') {
+    return {
+      ok: false,
+      error: 'Enter the total weight in kg for a hatchery harvest - fingerlings are not estimated from food-fish weight.'
+    };
+  } else {
+    const avg = await prevailingAvgWeightKg();
+    weightKg = estimateHarvestWeightKg(pieces, avg);
+    weightEstimated = true;
+  }
 
   let harvestDate = parseDateInput(input.harvestDate);
   if (input.harvestDate !== undefined && input.harvestDate !== null && input.harvestDate !== '' && !harvestDate) {
@@ -868,11 +839,9 @@ export async function recordHarvest(
       harvestDate,
       pieces,
       weightKg,
+      weightEstimated,
       note: (input.note ?? '').trim() || null,
-      recordedBy: actor.name,
-      sizes: {
-        create: sizes.map((s) => ({ size: s.size, pieces: s.pieces, weightKg: s.weightKg, pcsPerKg: s.pcsPerKg }))
-      }
+      recordedBy: actor.name
     }
   });
 
@@ -884,8 +853,8 @@ export async function recordHarvest(
     action: 'stock.harvest',
     entityType: 'Harvest',
     entityId: harvest.id,
-    summary: `harvested ${pieces} pieces (${r2(weightKg)} kg) from ${label} - ${describeSizes(sizes)}`,
-    metadata: { unitId: unit.id, pieces, weightKg, sizes, harvestDate: harvest.harvestDate.toISOString() }
+    summary: `counted ${pieces} pieces (${harvestWeightText(weightKg, weightEstimated)}) from ${label}`,
+    metadata: { unitId: unit.id, pieces, weightKg, weightEstimated, harvestDate: harvest.harvestDate.toISOString() }
   });
   return {
     ok: true,
@@ -897,15 +866,15 @@ export async function recordHarvest(
       label,
       pieces,
       weightKg,
-      harvestDate: harvest.harvestDate.toISOString(),
-      sizes
+      weightEstimated,
+      harvestDate: harvest.harvestDate.toISOString()
     }
   };
 }
 
 export async function updateHarvest(id: string, input: HarvestInput, actor: StockActor) {
   if (!id) return { ok: false as const, error: 'Harvest id is required.' };
-  const existing = await prisma.harvest.findUnique({ where: { id }, include: { sizes: true } });
+  const existing = await prisma.harvest.findUnique({ where: { id } });
   if (!existing) return { ok: false as const, error: 'Harvest record not found.' };
 
   const unitRes = await resolveHarvestUnit({
@@ -917,9 +886,40 @@ export async function updateHarvest(id: string, input: HarvestInput, actor: Stoc
   const unit = unitRes.unit;
   const type = coerceUnitType(unit.type);
 
-  const sizesRes = validateSizes(input.sizes ?? existing.sizes.map((s) => ({ size: s.size, pieces: s.pieces, weightKg: s.weightKg, pcsPerKg: s.pcsPerKg })));
-  if (!sizesRes.ok) return sizesRes;
-  const { sizes, pieces, weightKg } = sizesRes.record;
+  let pieces = existing.pieces;
+  if (input.pieces !== undefined) {
+    const piecesRes = parseHarvestPieces(input.pieces);
+    if (!piecesRes.ok) return piecesRes;
+    pieces = piecesRes.record;
+  }
+
+  const weightParsed = parseHarvestWeight(input.weightKg);
+  if (weightParsed.kind === 'error') return { ok: false as const, error: weightParsed.error };
+  let weightKg = existing.weightKg;
+  let weightEstimated = existing.weightEstimated;
+  const piecesChanged = pieces !== existing.pieces;
+  if (weightParsed.kind === 'value') {
+    weightKg = weightParsed.weightKg;
+    weightEstimated = false;
+  } else {
+    const keepExistingEstimate =
+      weightParsed.kind === 'blank' && existing.weightEstimated && !piecesChanged && type !== 'hatchery';
+    const needsEstimate =
+      !keepExistingEstimate &&
+      (weightParsed.kind === 'blank' ||
+        (weightParsed.kind === 'absent' && existing.weightEstimated && (piecesChanged || type === 'hatchery')));
+    if (needsEstimate) {
+      if (type === 'hatchery') {
+        return {
+          ok: false as const,
+          error: 'Enter the total weight in kg for a hatchery harvest - fingerlings are not estimated from food-fish weight.'
+        };
+      }
+      const avg = await prevailingAvgWeightKg(id);
+      weightKg = estimateHarvestWeightKg(pieces, avg);
+      weightEstimated = true;
+    }
+  }
 
   let harvestDate = existing.harvestDate;
   if (input.harvestDate !== undefined && input.harvestDate !== null && input.harvestDate !== '') {
@@ -954,25 +954,20 @@ export async function updateHarvest(id: string, input: HarvestInput, actor: Stoc
     };
   }
 
-  await prisma.$transaction(async (tx) => {
-    await tx.harvestSize.deleteMany({ where: { harvestId: id } });
-    await tx.harvest.update({
-      where: { id },
-      data: {
-        unitId: unit.id,
-        sourceType: type,
-        sourceNumber: unit.number,
-        stockDate,
-        expectedHarvestDate,
-        harvestDate,
-        pieces,
-        weightKg,
-        note: input.note !== undefined ? ((input.note ?? '').trim() || null) : existing.note,
-        sizes: {
-          create: sizes.map((s) => ({ size: s.size, pieces: s.pieces, weightKg: s.weightKg, pcsPerKg: s.pcsPerKg }))
-        }
-      }
-    });
+  await prisma.harvest.update({
+    where: { id },
+    data: {
+      unitId: unit.id,
+      sourceType: type,
+      sourceNumber: unit.number,
+      stockDate,
+      expectedHarvestDate,
+      harvestDate,
+      pieces,
+      weightKg,
+      weightEstimated,
+      note: input.note !== undefined ? ((input.note ?? '').trim() || null) : existing.note
+    }
   });
 
   const label = sourceLabel(type, unit.number);
@@ -983,17 +978,25 @@ export async function updateHarvest(id: string, input: HarvestInput, actor: Stoc
     action: 'stock.harvest_update',
     entityType: 'Harvest',
     entityId: id,
-    summary: `updated harvest from ${label}: ${pieces} pieces (${r2(weightKg)} kg) - ${describeSizes(sizes)}`
+    summary: `updated harvest from ${label}: ${pieces} pieces (${harvestWeightText(weightKg, weightEstimated)})`
   });
   return {
     ok: true as const,
-    record: { id, unitId: unit.id, label, pieces, weightKg, harvestDate: harvestDate.toISOString(), sizes }
+    record: {
+      id,
+      unitId: unit.id,
+      label,
+      pieces,
+      weightKg,
+      weightEstimated,
+      harvestDate: harvestDate.toISOString()
+    }
   };
 }
 
 export async function deleteHarvest(id: string, actor: StockActor) {
   if (!id) return { ok: false as const, error: 'Harvest id is required.' };
-  const existing = await prisma.harvest.findUnique({ where: { id }, include: { sizes: true } });
+  const existing = await prisma.harvest.findUnique({ where: { id } });
   if (!existing) return { ok: false as const, error: 'Harvest record not found.' };
 
   const [harvestAgg, distAgg] = await Promise.all([
@@ -1020,7 +1023,7 @@ export async function deleteHarvest(id: string, actor: StockActor) {
     action: 'stock.harvest_delete',
     entityType: 'Harvest',
     entityId: id,
-    summary: `deleted harvest from ${label}: ${existing.pieces} pieces (${r2(existing.weightKg)} kg)`
+    summary: `deleted harvest from ${label}: ${existing.pieces} pieces (${harvestWeightText(existing.weightKg, existing.weightEstimated)})`
   });
   return { ok: true as const, record: { id, label } };
 }

@@ -7,7 +7,7 @@ import {
   ChevronDown, PackagePlus, Boxes
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import type { StockSnapshot, UnitStock, HarvestRecord, SizeBreakdown, SourceType } from '@/lib/stock';
+import type { StockSnapshot, UnitStock, HarvestRecord, SourceType } from '@/lib/stock';
 
 type StockView = StockSnapshot & { role?: string };
 
@@ -37,7 +37,7 @@ const TYPE_META: Record<SourceType, { label: string; plural: string; Icon: typeo
   hatchery: { label: 'Hatchery', plural: 'Hatcheries', Icon: Egg }
 };
 const TYPES: SourceType[] = ['cage', 'pond', 'hatchery'];
-const SIZES = [4, 5, 6] as const;
+const DEFAULT_PIECE_KG = 0.38;
 
 function fmtDate(iso?: string | null) {
   if (!iso) return '—';
@@ -113,10 +113,6 @@ const TONE_CLASS: Record<string, string> = {
   blue: 'bg-sky-500/15 text-sky-600 border-sky-500/30',
   muted: 'bg-[var(--surface)] text-muted border-[var(--border-color)]'
 };
-
-function sizeLabel(s: SizeBreakdown) {
-  return `S${s.size}: ${s.pieces.toLocaleString()} pcs · ${s.weightKg.toLocaleString()} kg · ${s.pcsPerKg}/kg`;
-}
 
 export default function FarmStockDashboard({
   initial,
@@ -208,7 +204,7 @@ export default function FarmStockDashboard({
   }
 
   async function deleteHarvest(h: HarvestRecord) {
-    if (!window.confirm(`Delete harvest from ${h.unitLabel} on ${fmtDate(h.harvestDate)} (${h.pieces} pcs / ${h.weightKg} kg)?`)) return;
+    if (!window.confirm(`Delete harvest from ${h.unitLabel} on ${fmtDate(h.harvestDate)} (${h.pieces} pcs / ${h.weightEstimated ? '~' : ''}${h.weightKg} kg)?`)) return;
     const res = await fetch(`/api/admin/stock/harvest?id=${encodeURIComponent(h.id)}`, { method: 'DELETE' });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return toast.error(data.error || 'Could not delete harvest');
@@ -227,7 +223,7 @@ export default function FarmStockDashboard({
               <Fish className="w-5 h-5 text-[var(--accent)]" /> Cages, Ponds &amp; Hatcheries
             </h2>
             <p className="text-sm text-muted mt-1">
-              Live stock per unit: stocking dates, expected harvests, and size 4 / 5 / 6 harvest records with pieces and kg.
+              Live stock per unit: stocking dates, expected harvests, and the number of pieces counted from each cage, pond or hatchery. Sales are recorded per kg.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -297,7 +293,7 @@ export default function FarmStockDashboard({
           <div className="text-center py-7 space-y-3">
             <Boxes className="w-8 h-8 text-muted mx-auto" />
             <p className="text-sm text-muted max-w-md mx-auto">
-              No cages, ponds or hatcheries yet. Add them once — then every harvest is recorded per unit with dates, sizes 4/5/6, pieces and quantity per kg.
+              No cages, ponds or hatcheries yet. Add them once — then every harvest is simply the number of pieces counted from that unit (no sizes), and sales are recorded per kg.
             </p>
             {isAdmin ? (
               <button onClick={() => setUnitModal({ mode: 'create' })} className="btn-primary !py-2 !px-4 text-xs">
@@ -337,13 +333,11 @@ export default function FarmStockDashboard({
                     <div className="text-secondary text-right font-medium">{u.piecesHarvested.toLocaleString()} pcs · {u.kgHarvested.toLocaleString()} kg</div>
                   </div>
 
-                  {u.lastSizes.length > 0 && (
+                  {u.lastHarvestAt && (
                     <div className="flex flex-wrap gap-1.5">
-                      {u.lastSizes.map((s) => (
-                        <span key={s.size} className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border-color)] text-secondary">
-                          S{s.size}: {s.pieces} pcs · {s.weightKg} kg · {s.pcsPerKg}/kg
-                        </span>
-                      ))}
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border-color)] text-secondary">
+                        Last harvest: {u.lastHarvestPieces.toLocaleString()} pcs · {u.lastHarvestKg.toLocaleString()} kg
+                      </span>
                     </div>
                   )}
 
@@ -386,7 +380,7 @@ export default function FarmStockDashboard({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold text-primary flex items-center gap-2 text-sm">
             <History className="w-4 h-4 text-[var(--accent)]" /> Recent harvests
-            <span className="text-[11px] font-normal text-muted">· sizes 4, 5 &amp; 6</span>
+            <span className="text-[11px] font-normal text-muted">· pieces counted per unit</span>
           </h3>
           {harvests.length > 8 && (
             <button onClick={() => setShowAllHarvests((v) => !v)} className="text-xs text-[var(--accent)] hover:underline flex items-center gap-1">
@@ -400,15 +394,15 @@ export default function FarmStockDashboard({
           <p className="text-sm text-muted text-center py-5">No harvests recorded yet.</p>
         ) : (
           <div className="overflow-x-auto -mx-1">
-            <table className="w-full text-xs min-w-[760px]">
+            <table className="w-full text-xs min-w-[680px]">
               <thead>
                 <tr className="text-left text-[10px] uppercase tracking-wider text-muted">
                   <th className="px-2 py-2">Unit</th>
                   <th className="px-2 py-2">Harvest day &amp; time</th>
                   <th className="px-2 py-2">Stock date</th>
                   <th className="px-2 py-2">Expected</th>
-                  <th className="px-2 py-2">Sizes (pieces · kg · qty/kg)</th>
-                  <th className="px-2 py-2 text-right">Total</th>
+                  <th className="px-2 py-2 text-right">Pieces counted</th>
+                  <th className="px-2 py-2 text-right">Weight</th>
                   {isAdmin && <th className="px-2 py-2" />}
                 </tr>
               </thead>
@@ -418,28 +412,19 @@ export default function FarmStockDashboard({
                     <td className="px-2 py-2.5">
                       <p className="font-semibold text-primary whitespace-nowrap">{h.unitLabel}</p>
                       {h.note && <p className="text-[10px] text-muted max-w-[150px] truncate" title={h.note}>{h.note}</p>}
+                      {h.recordedBy && <p className="text-[10px] text-muted mt-0.5">by {h.recordedBy}</p>}
                     </td>
                     <td className="px-2 py-2.5 text-secondary whitespace-nowrap">{fmtDateTime(h.harvestDate)}</td>
                     <td className="px-2 py-2.5 text-muted whitespace-nowrap">{fmtDate(h.stockDate)}</td>
                     <td className="px-2 py-2.5 text-muted whitespace-nowrap">{fmtDate(h.expectedHarvestDate)}</td>
-                    <td className="px-2 py-2.5">
-                      {h.sizes.length === 0 ? (
-                        <span className="text-muted">— (not broken down)</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {h.sizes.map((s) => (
-                            <span key={s.size} className="px-1.5 py-0.5 rounded-md bg-[var(--surface)] border border-[var(--border-color)] text-[10px] text-secondary whitespace-nowrap">
-                              {sizeLabel(s)}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {h.recordedBy && <p className="text-[10px] text-muted mt-1">by {h.recordedBy}</p>}
-                    </td>
                     <td className="px-2 py-2.5 text-right whitespace-nowrap">
                       <p className="font-semibold text-primary">{h.pieces.toLocaleString()} pcs</p>
-                      <p className="text-secondary">{h.weightKg.toLocaleString()} kg</p>
-                      <p className="text-[10px] text-muted">{h.avgPcsPerKg}/kg</p>
+                    </td>
+                    <td className="px-2 py-2.5 text-right whitespace-nowrap">
+                      <p className="font-semibold text-primary">{h.weightEstimated ? '~' : ''}{h.weightKg.toLocaleString()} kg</p>
+                      <p className="text-[10px] text-muted">
+                        {h.weightEstimated ? 'estimated' : 'weighed'}{h.avgWeightKg > 0 ? ` · ${h.avgWeightKg} kg/pc` : ''}
+                      </p>
                     </td>
                     {isAdmin && (
                       <td className="px-2 py-2.5">
@@ -483,6 +468,7 @@ export default function FarmStockDashboard({
           harvest={harvestModal.harvest}
           defaultUnit={harvestModal.unit}
           units={units}
+          avgWeightKg={snap.avgWeightKg}
           onClose={() => setHarvestModal(null)}
           onSaved={async () => { setHarvestModal(null); await refresh(); }}
         />
@@ -687,23 +673,14 @@ function UnitFormModal({
 
 // ===================== HARVEST FORM MODAL =====================
 
-type SizeRowState = { pieces: string; kg: string; pcsPerKg: string };
-
-function emptySizeRows(): Record<number, SizeRowState> {
-  return {
-    4: { pieces: '', kg: '', pcsPerKg: '' },
-    5: { pieces: '', kg: '', pcsPerKg: '' },
-    6: { pieces: '', kg: '', pcsPerKg: '' }
-  };
-}
-
 function HarvestFormModal({
-  mode, harvest, defaultUnit, units, onClose, onSaved
+  mode, harvest, defaultUnit, units, avgWeightKg, onClose, onSaved
 }: {
   mode: 'create' | 'edit';
   harvest?: HarvestRecord;
   defaultUnit?: UnitStock;
   units: UnitStock[];
+  avgWeightKg: number;
   onClose: () => void;
   onSaved: () => void | Promise<void>;
 }) {
@@ -730,14 +707,23 @@ function HarvestFormModal({
     harvest ? dateTimeInputValue(harvest.harvestDate) : nowDateTimeInput()
   );
   const [note, setNote] = useState(harvest?.note || '');
-  const [sizes, setSizes] = useState<Record<number, SizeRowState>>(() => {
-    const rows = emptySizeRows();
-    for (const s of harvest?.sizes || []) {
-      rows[s.size] = { pieces: String(s.pieces), kg: String(s.weightKg), pcsPerKg: String(s.pcsPerKg) };
-    }
-    return rows;
-  });
+  const [pieces, setPieces] = useState(harvest ? String(harvest.pieces) : '');
+  // Prefill only measured weights; an estimated weight is recalculated if pieces change.
+  const [weightKg, setWeightKg] = useState(
+    harvest && !harvest.weightEstimated ? String(harvest.weightKg) : ''
+  );
   const [saving, setSaving] = useState(false);
+
+  const selectedUnit = units.find((u) => u.id === unitId);
+  const isHatchery = selectedUnit?.type === 'hatchery';
+  const avgPieceKg = avgWeightKg > 0 ? avgWeightKg : DEFAULT_PIECE_KG;
+  const piecesNum = Math.max(0, Math.round(n(pieces)));
+  const enteredKg = n(weightKg);
+  const weightPreview = enteredKg > 0
+    ? { kg: round2(enteredKg), estimated: false }
+    : piecesNum > 0
+      ? { kg: round2(piecesNum * avgPieceKg), estimated: true }
+      : null;
 
   function onUnitChange(id: string) {
     setUnitId(id);
@@ -748,55 +734,22 @@ function HarvestFormModal({
     }
   }
 
-  function setSizeField(size: number, field: 'pieces' | 'kg' | 'pcsPerKg', value: string) {
-    setSizes((prev) => {
-      const row = { ...prev[size], [field]: value };
-      const pieces = n(row.pieces);
-      const kg = n(row.kg);
-      const pcs = n(row.pcsPerKg);
-      if (field === 'kg') {
-        if (value === '') row.pcsPerKg = '';
-        else if (pieces > 0 && kg > 0) row.pcsPerKg = String(round2(pieces / kg));
-      } else if (field === 'pcsPerKg') {
-        if (value === '') row.kg = '';
-        else if (pieces > 0 && pcs > 0) row.kg = String(round3(pieces / pcs));
-      } else if (field === 'pieces') {
-        if (pieces > 0 && kg > 0) row.pcsPerKg = String(round2(pieces / kg));
-        else if (pieces > 0 && pcs > 0 && !row.kg) row.kg = String(round3(pieces / pcs));
-      }
-      return { ...prev, [size]: row };
-    });
-  }
-
-  const totals = useMemo(() => {
-    let pieces = 0;
-    let kg = 0;
-    for (const size of SIZES) {
-      const r = sizes[size];
-      const p = n(r.pieces);
-      if (p <= 0) continue;
-      let w = n(r.kg);
-      if (w <= 0 && n(r.pcsPerKg) > 0) w = p / n(r.pcsPerKg);
-      pieces += p;
-      kg += w;
-    }
-    return { pieces, kg: round3(kg), pcsPerKg: kg > 0 ? round2(pieces / kg) : 0 };
-  }, [sizes]);
-
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!unitId) return toast.error('Pick a cage, pond or hatchery');
     if (!harvestLocal) return toast.error('Enter the harvest date and time');
-    const payloadSizes = SIZES.map((size) => {
-      const r = sizes[size];
-      const pieces = n(r.pieces);
-      if (pieces <= 0) return null;
-      const kg = n(r.kg);
-      const pcs = n(r.pcsPerKg);
-      if (kg <= 0 && pcs <= 0) return null;
-      return { size, pieces, ...(kg > 0 ? { weightKg: kg } : { pcsPerKg: pcs }) };
-    }).filter(Boolean) as { size: number; pieces: number; weightKg?: number; pcsPerKg?: number }[];
-    if (payloadSizes.length === 0) return toast.error('Enter pieces for at least one size (4, 5 or 6) with kg or qty per kg');
+    if (!Number.isFinite(n(pieces)) || n(pieces) <= 0) {
+      return toast.error('Enter the number of pieces counted from the cage/unit');
+    }
+    if (!Number.isInteger(Number(pieces))) {
+      return toast.error('Pieces counted must be a whole number');
+    }
+    if (weightKg.trim() !== '' && enteredKg <= 0) {
+      return toast.error('Total weight must be greater than 0 kg');
+    }
+    if (isHatchery && enteredKg <= 0) {
+      return toast.error('Enter the total weight in kg for a hatchery harvest');
+    }
 
     setSaving(true);
     try {
@@ -805,7 +758,8 @@ function HarvestFormModal({
         stockDate: stockDate || null,
         expectedHarvestDate: expected || null,
         harvestDate: localInputToIso(harvestLocal),
-        sizes: payloadSizes,
+        pieces: Number(pieces),
+        weightKg: weightKg.trim() === '' ? null : enteredKg,
         note: note.trim() || null
       };
       const res = await fetch('/api/admin/stock/harvest', {
@@ -815,7 +769,10 @@ function HarvestFormModal({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { toast.error(data.error || 'Could not save harvest'); return; }
-      toast.success(mode === 'edit' ? 'Harvest updated' : `Harvest recorded: ${totals.pieces} pcs · ${totals.kg} kg`);
+      const weightText = weightPreview
+        ? `${weightPreview.estimated ? '~' : ''}${weightPreview.kg.toLocaleString()} kg${weightPreview.estimated ? ' est.' : ''}`
+        : '';
+      toast.success(mode === 'edit' ? 'Harvest updated' : `Harvest recorded: ${piecesNum.toLocaleString()} pcs${weightText ? ` · ${weightText}` : ''}`);
       await onSaved();
     } catch {
       toast.error('Connection issue - try again');
@@ -832,7 +789,7 @@ function HarvestFormModal({
             <h3 className="font-display font-bold text-lg text-primary">
               {mode === 'edit' ? 'Edit harvest' : 'Record harvest'}
             </h3>
-            <p className="text-[11px] text-muted">Per-unit harvest with sizes 4, 5 and 6 · pieces counted · kg or qty per kg</p>
+            <p className="text-[11px] text-muted">Count pieces from the unit — no sizes. Sales are per kg.</p>
           </div>
           <button onClick={onClose} className="text-muted hover:text-primary"><X className="w-5 h-5" /></button>
         </div>
@@ -862,47 +819,47 @@ function HarvestFormModal({
             </div>
           </div>
 
-          <div>
-            <label className="text-[11px] uppercase tracking-wider text-muted">Sizes counted</label>
-            <div className="mt-1.5 rounded-xl border border-[var(--border-color)] overflow-hidden">
-              <div className="grid grid-cols-[52px_1fr_1fr_1fr] gap-2 px-3 py-2 bg-[var(--surface)] text-[10px] uppercase tracking-wider text-muted">
-                <span>Size</span>
-                <span>Pieces</span>
-                <span>Total kg</span>
-                <span>Qty per kg (pcs/kg)</span>
-              </div>
-              {SIZES.map((size) => (
-                <div key={size} className="grid grid-cols-[52px_1fr_1fr_1fr] gap-2 px-3 py-2 items-center border-t border-[var(--border-color)]">
-                  <span className="font-semibold text-primary text-sm">{size}</span>
-                  <input
-                    type="number" min={0} step={1} inputMode="numeric" className="input-glass !py-1.5 !px-2 text-xs"
-                    placeholder="0" value={sizes[size].pieces}
-                    onChange={(e) => setSizeField(size, 'pieces', e.target.value)}
-                  />
-                  <input
-                    type="number" min={0} step="0.01" inputMode="decimal" className="input-glass !py-1.5 !px-2 text-xs"
-                    placeholder="0" value={sizes[size].kg}
-                    onChange={(e) => setSizeField(size, 'kg', e.target.value)}
-                  />
-                  <input
-                    type="number" min={0} step="0.01" inputMode="decimal" className="input-glass !py-1.5 !px-2 text-xs"
-                    placeholder="0" value={sizes[size].pcsPerKg}
-                    onChange={(e) => setSizeField(size, 'pcsPerKg', e.target.value)}
-                  />
-                </div>
-              ))}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[var(--surface)] border-t border-[var(--border-color)] text-[11px]">
-                <span className="text-muted">Fill pieces + <strong>either</strong> total kg or qty per kg — the other calculates automatically.</span>
-                <span className="font-semibold text-primary whitespace-nowrap">
-                  Total: {totals.pieces.toLocaleString()} pcs · {totals.kg.toLocaleString()} kg{totals.pcsPerKg > 0 ? ` · ${totals.pcsPerKg}/kg` : ''}
-                </span>
-              </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] uppercase tracking-wider text-muted">Pieces counted *</label>
+              <input
+                type="number" min={1} step={1} inputMode="numeric" required
+                className="input-glass mt-1" placeholder="e.g. 250"
+                value={pieces} onChange={(e) => setPieces(e.target.value)}
+              />
+              <p className="text-[11px] text-muted mt-1">Total fish counted from this cage/pond/hatchery. No size grading needed.</p>
+            </div>
+            <div>
+              <label className="text-[11px] uppercase tracking-wider text-muted">
+                Total weight (kg) {isHatchery ? '*' : '(optional)'}
+              </label>
+              <input
+                type="number" min={0} step="0.01" inputMode="decimal"
+                className="input-glass mt-1" placeholder={isHatchery ? 'Weighed total in kg' : 'Leave blank to estimate'}
+                value={weightKg} onChange={(e) => setWeightKg(e.target.value)}
+              />
+              <p className="text-[11px] text-muted mt-1">
+                {isHatchery
+                  ? 'Hatchery/fingerling harvests need the weighed total in kg.'
+                  : `Leave blank to estimate at ${avgPieceKg} kg per piece.`}
+              </p>
             </div>
           </div>
 
+          {weightPreview && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--surface)] px-3 py-2 text-[11px]">
+              <span className="text-muted">
+                This harvest: <strong className="text-primary">{piecesNum.toLocaleString()} pcs</strong> ·{' '}
+                <strong className="text-primary">{weightPreview.estimated ? '~' : ''}{weightPreview.kg.toLocaleString()} kg</strong>
+                {weightPreview.estimated ? ' (estimated)' : ' (weighed)'}
+              </span>
+              <span className="text-muted">Outlet sales are recorded per kg.</span>
+            </div>
+          )}
+
           <div>
             <label className="text-[11px] uppercase tracking-wider text-muted">Note (optional)</label>
-            <input className="input-glass mt-1" placeholder="e.g. partial harvest, grading out, mortality..." value={note} onChange={(e) => setNote(e.target.value)} />
+            <input className="input-glass mt-1" placeholder="e.g. partial harvest, mortality, cage cleaned..." value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
 
           <div className="flex gap-2 pt-1">
