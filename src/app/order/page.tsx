@@ -239,6 +239,12 @@ export default function OrderPage() {
               <button type="submit" disabled={step === 'paying'} className="btn-primary w-full">
                 {step === 'paying' ? <><Loader2 className="w-4 h-4 animate-spin"/> Processing...</> : <><Smartphone className="w-4 h-4"/> Pay {fmtKsh(total)} via M-Pesa</>}
               </button>
+              <p className="text-[11px] text-muted text-center leading-relaxed">
+                By placing your order you agree to our{' '}
+                <Link href="/terms-of-service" className="text-[var(--accent)] hover:underline">Terms of Service</Link>,{' '}
+                <Link href="/privacy-policy" className="text-[var(--accent)] hover:underline">Privacy Policy</Link> and{' '}
+                <Link href="/delivery-refund-policy" className="text-[var(--accent)] hover:underline">Delivery &amp; Refund Policy</Link>.
+              </p>
             </form>
 
             <div className="glass-strong rounded-3xl p-6 space-y-4 h-fit">

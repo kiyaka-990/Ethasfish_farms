@@ -422,7 +422,9 @@ export function buildProductCatalogSchema(products: CatalogProduct[]) {
   const returnPolicy = {
     '@type': 'MerchantReturnPolicy',
     applicableCountry: 'KE',
-    returnPolicyCategory: 'https://schema.org/MerchantReturnNotPermitted'
+    returnPolicyCategory: 'https://schema.org/MerchantReturnFiniteReturnWindow',
+    merchantReturnDays: 1,
+    merchantReturnLink: `${CANONICAL_ORIGIN}/delivery-refund-policy`
   };
 
   return {

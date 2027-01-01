@@ -62,9 +62,16 @@ export default function Footer() {
           </div>
         </div>
 
-        <div className="pt-8 border-t border-[var(--border-color)] flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-muted">
-          <span>© 2026 Ethasfish Farms. All rights reserved.</span>
-          <span>Raising Kenya's finest tilapia · Open Mon–Sat, 7am–6pm</span>
+        <div className="pt-8 border-t border-[var(--border-color)] space-y-4 text-xs text-muted">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            <Link href="/privacy-policy" className="hover:text-[var(--accent)] transition-colors">Privacy Policy</Link>
+            <Link href="/terms-of-service" className="hover:text-[var(--accent)] transition-colors">Terms of Service</Link>
+            <Link href="/delivery-refund-policy" className="hover:text-[var(--accent)] transition-colors">Delivery &amp; Refund Policy</Link>
+          </div>
+          <div className="flex flex-col md:flex-row items-center justify-between gap-2">
+            <span>© 2026 Ethasfish Farms. All rights reserved.</span>
+            <span>Raising Kenya's finest tilapia · Open Mon–Sat, 7am–6pm</span>
+          </div>
         </div>
       </div>
     </footer>

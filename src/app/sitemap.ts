@@ -74,6 +74,24 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       lastModified: now,
       changeFrequency: 'monthly',
       priority: 0.5
+    },
+    {
+      url: `${CANONICAL_ORIGIN}/delivery-refund-policy`,
+      lastModified: now,
+      changeFrequency: 'yearly',
+      priority: 0.5
+    },
+    {
+      url: `${CANONICAL_ORIGIN}/privacy-policy`,
+      lastModified: now,
+      changeFrequency: 'yearly',
+      priority: 0.35
+    },
+    {
+      url: `${CANONICAL_ORIGIN}/terms-of-service`,
+      lastModified: now,
+      changeFrequency: 'yearly',
+      priority: 0.35
     }
   ];
 }
