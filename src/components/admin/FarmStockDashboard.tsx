@@ -169,6 +169,14 @@ export default function FarmStockDashboard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Keep the unit cards / harvest history in step when the parent stock page
+  // refreshes (e.g. after a send-out is removed and farm stock is restored).
+  useEffect(() => {
+    if (!initial) return;
+    setSnap({ ...EMPTY, ...initial });
+    if (initialRole) setRole(initialRole);
+  }, [initial, initialRole]);
+
   const isAdmin = role === 'admin';
   const units = snap.units || [];
   const harvests = snap.harvests || [];
