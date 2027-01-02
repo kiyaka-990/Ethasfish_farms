@@ -11,15 +11,23 @@
 //
 // Balances are never stored - they are always derived from the event
 // tables, so a missed write can never leave a stale counter behind:
-//   farm stock   = harvests - distributions
-//   outlet stock = distributions - sales
+//   farm stock   = harvests - distributions - whole-tilapia POS sales at the farm
+//   outlet stock = distributions - manual outlet sales - whole-tilapia POS sales at the outlet
+//
+// Whole tilapia sold at the POS till is attributed to the cage/pond it came
+// from (OrderItem.sourceUnitId). Outlet distributions and counter sales carry
+// the same attribution (StockDistribution / OutletSale), so every kilogram can
+// be traced back to its source and availability is checked per source.
 //
 // This file is the single place those numbers are computed and validated.
 // Both the REST routes (/api/admin/stock/*) and the stockist agent's tool
 // calls go through it, so the chat can never record something the forms
 // would have rejected. Every write lands in the audit trail.
+import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { logActivity, type ActorType } from './audit';
+
+type DbClient = Prisma.TransactionClient | typeof prisma;
 
 export const DEFAULT_OUTLETS = ['Kisumu', 'Nairobi'];
 
@@ -68,6 +76,20 @@ export interface UnitStock {
   lastHarvestPieces: number;
   lastHarvestKg: number;
   avgWeightKg: number;
+  /** Harvests recorded from this unit today (EAT). Multiple harvests a day are allowed. */
+  harvestsToday: number;
+  /** Fish sent out from this unit to outlets. */
+  distributedPieces: number;
+  distributedKg: number;
+  /** Fish sold from this unit (counter sales at outlets + whole-tilapia POS sales). */
+  soldPieces: number;
+  soldKg: number;
+  /** Still on the farm from this unit (not yet sent to an outlet or sold at the farm gate). */
+  farmPieces: number;
+  farmKg: number;
+  /** Still in the business from this unit (farm + outlets). */
+  remainingPieces: number;
+  remainingKg: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -111,6 +133,11 @@ export interface OutletStock {
   soldKg: number;
   revenueKsh: number;
   salesCount: number;
+  /** Whole tilapia sold through the POS till at this outlet (subset of soldKg/revenueKsh). */
+  posSoldPieces: number;
+  posSoldKg: number;
+  posRevenueKsh: number;
+  posSalesCount: number;
   pieces: number; // in stock at the outlet
   kg: number;
   lowStockPieces: number; // alert threshold (0 = off)
@@ -118,15 +145,70 @@ export interface OutletStock {
   isLow: boolean; // at/below either active threshold
 }
 
+/** Availability of one cage/pond's fish at one outlet. */
+export interface FreshSourceOutletStock {
+  outletId: string;
+  outletName: string;
+  availablePieces: number;
+  availableKg: number;
+}
+
+/**
+ * Fresh whole-fish (cage/pond) ledger for one numbered unit. Every kilogram
+ * harvested, sent out, sold (counter and POS) and still available is shown so
+ * POS whole-tilapia sales can be drawn from - and traced to - a real source.
+ */
+export interface FreshFishSource {
+  id: string;
+  type: 'cage' | 'pond';
+  number: string;
+  label: string;
+  name: string | null;
+  active: boolean;
+  harvestedPieces: number;
+  harvestedKg: number;
+  harvestsCount: number;
+  distributedPieces: number;
+  distributedKg: number;
+  /** POS whole-tilapia sold at the farm gate from this unit. */
+  farmSoldKg: number;
+  /** Outlet counter sales + outlet POS whole-tilapia sales from this unit. */
+  outletSoldKg: number;
+  /** Available at the farm gate (harvested - distributed - farm POS sales). */
+  farmPieces: number;
+  farmKg: number;
+  /** Still in the business from this unit (farm + outlets). */
+  remainingPieces: number;
+  remainingKg: number;
+  outlets: FreshSourceOutletStock[];
+}
+
+export interface FreshFishLedger {
+  sources: FreshFishSource[];
+  pos: {
+    kg: number;
+    pieces: number;
+    amountKsh: number;
+    count: number;
+    farm: { kg: number; pieces: number; amountKsh: number; count: number };
+    outlet: { kg: number; pieces: number; amountKsh: number; count: number };
+  };
+}
+
 export interface StockSnapshot {
   harvested: { pieces: number; kg: number; count: number };
   distributed: { pieces: number; kg: number; count: number };
+  /** All fresh-fish sales: outlet counter sales + whole-tilapia POS sales (farm and outlets). */
   sold: { pieces: number; kg: number; amountKsh: number; count: number };
-  farm: { pieces: number; kg: number }; // still on the farm, undistributed
+  /** Whole-tilapia POS sales only (subset of `sold`). */
+  posSales: FreshFishLedger['pos'];
+  farm: { pieces: number; kg: number }; // still on the farm, undistributed and unsold
   /** Average weight of a food-fish piece, from cage + pond harvests only. */
   avgWeightKg: number;
   today: { harvests: number; pieces: number; kg: number };
   sources: SourceStock[];
+  /** Cage/pond ledgers with source-level availability for POS and attribution. */
+  freshSources: FreshFishSource[];
   byType: Record<SourceType, { pieces: number; kg: number; units: number; harvests: number }>;
   outlets: OutletStock[];
   /** Outlets currently at/below their low-stock thresholds - the alert list. */
@@ -168,7 +250,7 @@ export async function findOutlet(name: string) {
 }
 
 /** Start of today in Nairobi (EAT) so "today" matches the farm's calendar. */
-function startOfTodayEAT() {
+export function startOfTodayEAT() {
   const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Nairobi' });
   return new Date(`${day}T00:00:00+03:00`);
 }
@@ -240,7 +322,10 @@ function toUnitStock(
     harvestDate: Date;
     pieces: number;
     weightKg: number;
-  }[]
+  }[],
+  ledgerById: Map<string, FreshFishSource>,
+  distByUnit: Map<string, { pieces: number; kg: number }>,
+  todayStart: Date
 ): UnitStock {
   const type = coerceUnitType(u.type);
   const mine = allHarvests.filter(
@@ -249,6 +334,39 @@ function toUnitStock(
   const piecesHarvested = mine.reduce((n, h) => n + h.pieces, 0);
   const kgHarvested = r3(mine.reduce((n, h) => n + h.weightKg, 0));
   const latest = mine[0];
+  const harvestsToday = mine.filter((h) => h.harvestDate >= todayStart).length;
+
+  const fs = ledgerById.get(u.id);
+  let distributedPieces: number;
+  let distributedKg: number;
+  let soldPieces: number;
+  let soldKg: number;
+  let farmPieces: number;
+  let farmKg: number;
+  let remainingPieces: number;
+  let remainingKg: number;
+  if (fs) {
+    distributedPieces = fs.distributedPieces;
+    distributedKg = fs.distributedKg;
+    // Sold = harvested minus what is still in the business (sold fish are the
+    // only thing that leaves the farm + outlet pool).
+    soldPieces = Math.max(0, Math.round(fs.harvestedPieces - fs.remainingPieces));
+    soldKg = r3(Math.max(0, fs.harvestedKg - fs.remainingKg));
+    farmPieces = fs.farmPieces;
+    farmKg = fs.farmKg;
+    remainingPieces = fs.remainingPieces;
+    remainingKg = fs.remainingKg;
+  } else {
+    const d = distByUnit.get(u.id);
+    distributedPieces = Math.round(d?.pieces ?? 0);
+    distributedKg = r3(d?.kg ?? 0);
+    soldPieces = 0;
+    soldKg = 0;
+    farmPieces = Math.max(0, piecesHarvested - distributedPieces);
+    farmKg = nonNeg(kgHarvested - distributedKg);
+    remainingPieces = farmPieces;
+    remainingKg = farmKg;
+  }
 
   return {
     id: u.id,
@@ -268,6 +386,15 @@ function toUnitStock(
     lastHarvestPieces: latest?.pieces ?? 0,
     lastHarvestKg: latest ? r3(latest.weightKg) : 0,
     avgWeightKg: piecesHarvested > 0 ? r3(kgHarvested / piecesHarvested) : 0,
+    harvestsToday,
+    distributedPieces,
+    distributedKg,
+    soldPieces,
+    soldKg,
+    farmPieces,
+    farmKg,
+    remainingPieces,
+    remainingKg,
     createdAt: u.createdAt.toISOString(),
     updatedAt: u.updatedAt.toISOString()
   };
@@ -287,8 +414,318 @@ export async function listUnits(): Promise<UnitStock[]> {
   return snap.units;
 }
 
+// ===================== FRESH WHOLE-FISH LEDGER =====================
+
+interface LedgerState {
+  id: string;
+  type: 'cage' | 'pond';
+  number: string;
+  name: string | null;
+  active: boolean;
+  order: number;
+  harvestKg: number;
+  harvestPieces: number;
+  harvestsCount: number;
+  distKg: number;
+  distPieces: number;
+  farmSoldKg: number;
+  farmSoldPieces: number;
+  outletSoldKg: number;
+  outletSoldPieces: number;
+  outlets: Map<string, { kg: number; pieces: number }>;
+}
+
+function stateAvgWeight(s: LedgerState) {
+  return s.harvestPieces > 0 && s.harvestKg > 0 ? s.harvestKg / s.harvestPieces : DEFAULT_PIECE_WEIGHT_KG;
+}
+
+function addOutletAvail(s: LedgerState, outletId: string, kg: number, pieces: number) {
+  const cur = s.outlets.get(outletId) ?? { kg: 0, pieces: 0 };
+  cur.kg += kg;
+  cur.pieces += pieces;
+  s.outlets.set(outletId, cur);
+}
+
+/**
+ * Greedily attributes an amount to sources with the most available first.
+ * Used for distributions, counter sales and legacy rows without a recorded
+ * source so every kilogram stays traceable to a cage/pond.
+ */
+function allocateFromSources(
+  states: LedgerState[],
+  amountKg: number,
+  capFn: (s: LedgerState) => number,
+  take: (s: LedgerState, kg: number) => void
+) {
+  let left = amountKg;
+  const candidates = states
+    .filter((s) => capFn(s) > 1e-9)
+    .sort((a, b) => capFn(b) - capFn(a) || a.order - b.order);
+  for (const s of candidates) {
+    if (left <= 1e-9) break;
+    const cap = capFn(s);
+    if (!(cap > 1e-9)) continue;
+    const kg = Math.min(cap, left);
+    take(s, kg);
+    left -= kg;
+  }
+  return amountKg - left;
+}
+
+/** Availability of a fresh source at a selling point (null outletId = farm gate). */
+export function freshSourceAvailableKg(source: FreshFishSource, outletId: string | null): number {
+  if (!outletId) return source.farmKg;
+  return source.outlets.find((o) => o.outletId === outletId)?.availableKg ?? 0;
+}
+
+/**
+ * Derives the cage/pond ledger from harvests, distributions, outlet counter
+ * sales and POS whole-tilapia order items. Balances are never stored.
+ */
+export async function getFreshFishLedger(client: DbClient = prisma): Promise<FreshFishLedger> {
+  const db = client as any;
+  const [unitsRaw, outletsRaw, harvests, dists, sales, posOrders] = await Promise.all([
+    db.productionUnit.findMany({ where: { type: { in: ['cage', 'pond'] } } }),
+    db.outlet.findMany({ select: { id: true, name: true } }),
+    db.harvest.findMany({
+      where: { sourceType: { in: ['cage', 'pond'] } },
+      orderBy: [{ harvestDate: 'asc' }, { createdAt: 'asc' }]
+    }),
+    db.stockDistribution.findMany({
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: { sourceUnit: { select: { id: true, type: true } } }
+    }),
+    db.outletSale.findMany({
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: { sourceUnit: { select: { id: true, type: true } } }
+    }),
+    db.order.findMany({
+      where: { channel: 'pos', status: { not: 'cancelled' }, items: { some: { weightKg: { gt: 0 } } } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        salesPoint: true,
+        items: {
+          where: { weightKg: { gt: 0 } },
+          select: {
+            id: true,
+            weightKg: true,
+            lineTotal: true,
+            sourceUnitId: true,
+            sourceUnit: { select: { id: true, type: true } }
+          }
+        }
+      }
+    })
+  ]);
+
+  const sortedUnits: Array<{ id: string; type: string; number: string; name: string | null; active: boolean }> =
+    sortUnits(unitsRaw as { type: string; number: string }[]) as Array<{ id: string; type: string; number: string; name: string | null; active: boolean }>;
+  const states: LedgerState[] = sortedUnits.map((u, i) => ({
+    id: u.id,
+    type: u.type === 'pond' ? 'pond' : 'cage',
+    number: u.number,
+    name: u.name,
+    active: u.active,
+    order: i,
+    harvestKg: 0,
+    harvestPieces: 0,
+    harvestsCount: 0,
+    distKg: 0,
+    distPieces: 0,
+    farmSoldKg: 0,
+    farmSoldPieces: 0,
+    outletSoldKg: 0,
+    outletSoldPieces: 0,
+    outlets: new Map()
+  }));
+  const stateById = new Map(states.map((s) => [s.id, s]));
+  const stateByTypeNumber = new Map(states.map((s) => [`${s.type}:${s.number}`, s]));
+  const outletNames = new Map<string, string>((outletsRaw as { id: string; name: string }[]).map((o) => [o.id, o.name]));
+
+  for (const h of harvests as { unitId: string | null; sourceType: string; sourceNumber: string; pieces: number; weightKg: number }[]) {
+    const type = coerceUnitType(h.sourceType);
+    if (type !== 'cage' && type !== 'pond') continue;
+    let st = h.unitId ? stateById.get(h.unitId) : undefined;
+    if (!st) st = stateByTypeNumber.get(`${type}:${h.sourceNumber}`);
+    if (!st) continue;
+    st.harvestKg += h.weightKg;
+    st.harvestPieces += h.pieces;
+    st.harvestsCount += 1;
+  }
+
+  const unknownDists: { outletId: string; kg: number; pieces: number }[] = [];
+  const unknownSales: { outletId: string; kg: number; pieces: number; isPos: boolean }[] = [];
+  const unknownFarmPos: number[] = [];
+
+  const pos = {
+    kg: 0,
+    pieces: 0,
+    amountKsh: 0,
+    count: 0,
+    farm: { kg: 0, pieces: 0, amountKsh: 0, count: 0 },
+    outlet: { kg: 0, pieces: 0, amountKsh: 0, count: 0 }
+  };
+
+  const isFoodType = (t: string | undefined | null) => !t || t === 'cage' || t === 'pond';
+
+  for (const d of dists as any[]) {
+    if (!isFoodType(d.sourceUnit?.type)) continue; // fingerlings/hatchery stock is not whole tilapia
+    const st = d.sourceUnitId ? stateById.get(d.sourceUnitId) : undefined;
+    if (!st) {
+      unknownDists.push({ outletId: d.outletId, kg: d.weightKg, pieces: d.pieces });
+      continue;
+    }
+    st.distKg += d.weightKg;
+    st.distPieces += d.pieces;
+    addOutletAvail(st, d.outletId, d.weightKg, d.pieces);
+  }
+
+  for (const x of sales as any[]) {
+    if (!isFoodType(x.sourceUnit?.type)) continue;
+    const st = x.sourceUnitId ? stateById.get(x.sourceUnitId) : undefined;
+    if (!st) {
+      unknownSales.push({ outletId: x.outletId, kg: x.weightKg, pieces: x.pieces, isPos: false });
+      continue;
+    }
+    st.outletSoldKg += x.weightKg;
+    st.outletSoldPieces += x.pieces;
+    addOutletAvail(st, x.outletId, -x.weightKg, -x.pieces);
+  }
+
+  for (const order of posOrders as any[]) {
+    const sp = (order.salesPoint || '').trim();
+    const isFarm = !sp || sp.toLowerCase() === 'farm' || sp.toLowerCase() === 'farm gate';
+    let orderKg = 0;
+    let orderAmount = 0;
+    for (const it of order.items as any[]) {
+      const kg = it.weightKg ?? 0;
+      if (!(kg > 0)) continue;
+      orderKg += kg;
+      orderAmount += it.lineTotal;
+      const foodSource = isFoodType(it.sourceUnit?.type);
+      const st = foodSource && it.sourceUnitId ? stateById.get(it.sourceUnitId) : undefined;
+      if (st) {
+        if (isFarm) {
+          const pc = kg / stateAvgWeight(st);
+          st.farmSoldKg += kg;
+          st.farmSoldPieces += pc;
+          pos.farm.pieces += pc;
+        } else {
+          const pc = kg / stateAvgWeight(st);
+          st.outletSoldKg += kg;
+          st.outletSoldPieces += pc;
+          addOutletAvail(st, sp, -kg, -pc);
+          pos.outlet.pieces += pc;
+        }
+      } else if (isFarm) {
+        unknownFarmPos.push(kg);
+      } else {
+        unknownSales.push({ outletId: sp, kg, pieces: 0, isPos: true });
+      }
+    }
+    if (!(orderKg > 0)) continue;
+    if (isFarm) {
+      pos.farm.kg += orderKg;
+      pos.farm.amountKsh += orderAmount;
+      pos.farm.count += 1;
+    } else {
+      pos.outlet.kg += orderKg;
+      pos.outlet.amountKsh += orderAmount;
+      pos.outlet.count += 1;
+    }
+    pos.kg += orderKg;
+    pos.amountKsh += orderAmount;
+    pos.count += 1;
+  }
+
+  // Legacy rows that never recorded a source are attributed to the largest
+  // available cage/pond so stock totals still add up.
+  const farmCap = (s: LedgerState) => Math.max(0, s.harvestKg - s.distKg - s.farmSoldKg);
+  for (const d of unknownDists) {
+    if (!(d.kg > 0)) continue;
+    allocateFromSources(states, d.kg, farmCap, (s, kg) => {
+      const pc = d.pieces > 0 ? d.pieces * (kg / d.kg) : 0;
+      s.distKg += kg;
+      s.distPieces += pc;
+      addOutletAvail(s, d.outletId, kg, pc);
+    });
+  }
+  for (const kg of unknownFarmPos) {
+    allocateFromSources(states, kg, farmCap, (s, takeKg) => {
+      const pc = takeKg / stateAvgWeight(s);
+      s.farmSoldKg += takeKg;
+      s.farmSoldPieces += pc;
+      pos.farm.pieces += pc;
+    });
+  }
+  for (const sale of unknownSales) {
+    if (!(sale.kg > 0)) continue;
+    const outletCap = (s: LedgerState) => Math.max(0, s.outlets.get(sale.outletId)?.kg ?? 0);
+    allocateFromSources(states, sale.kg, outletCap, (s, takeKg) => {
+      const pc = sale.isPos
+        ? takeKg / stateAvgWeight(s)
+        : sale.pieces > 0
+          ? sale.pieces * (takeKg / sale.kg)
+          : 0;
+      s.outletSoldKg += takeKg;
+      s.outletSoldPieces += pc;
+      addOutletAvail(s, sale.outletId, -takeKg, -pc);
+      if (sale.isPos) pos.outlet.pieces += pc;
+    });
+  }
+
+  pos.kg = r3(pos.kg);
+  pos.amountKsh = Math.round(pos.amountKsh);
+  pos.farm.kg = r3(pos.farm.kg);
+  pos.farm.amountKsh = Math.round(pos.farm.amountKsh);
+  pos.farm.pieces = Math.max(0, Math.round(pos.farm.pieces));
+  pos.outlet.kg = r3(pos.outlet.kg);
+  pos.outlet.amountKsh = Math.round(pos.outlet.amountKsh);
+  pos.outlet.pieces = Math.max(0, Math.round(pos.outlet.pieces));
+  pos.pieces = pos.farm.pieces + pos.outlet.pieces;
+
+  const sources: FreshFishSource[] = states.map((s) => {
+    const farmKg = nonNeg(s.harvestKg - s.distKg - s.farmSoldKg);
+    const remainingKg = nonNeg(s.harvestKg - s.farmSoldKg - s.outletSoldKg);
+    const outlets: FreshSourceOutletStock[] = [...s.outlets.entries()]
+      .map(([outletId, v]) => ({
+        outletId,
+        outletName: outletNames.get(outletId) || outletId,
+        availableKg: r3(Math.max(0, v.kg)),
+        availablePieces: Math.max(0, Math.round(v.pieces))
+      }))
+      .filter((o) => o.availableKg > 0 || o.availablePieces > 0)
+      .sort((a, b) => a.outletName.localeCompare(b.outletName));
+    return {
+      id: s.id,
+      type: s.type,
+      number: s.number,
+      label: sourceLabel(s.type, s.number),
+      name: s.name,
+      active: s.active,
+      harvestedPieces: s.harvestPieces,
+      harvestedKg: r3(s.harvestKg),
+      harvestsCount: s.harvestsCount,
+      distributedPieces: Math.max(0, Math.round(s.distPieces)),
+      distributedKg: r3(s.distKg),
+      farmSoldKg: r3(s.farmSoldKg),
+      outletSoldKg: r3(s.outletSoldKg),
+      farmPieces: Math.max(0, Math.round(s.harvestPieces - s.distPieces - s.farmSoldPieces)),
+      farmKg: r3(farmKg),
+      remainingPieces: Math.max(0, Math.round(s.harvestPieces - s.farmSoldPieces - s.outletSoldPieces)),
+      remainingKg: r3(remainingKg),
+      outlets
+    };
+  });
+
+  return { sources, pos };
+}
+
 export async function getStockSnapshot(): Promise<StockSnapshot> {
-  const [outlets, allHarvests, distAgg, saleAgg, unitsRaw, distByOutlet, saleByOutlet] = await Promise.all([
+  const [
+    outlets, allHarvests, distAgg, saleAgg, unitsRaw, distByOutlet, saleByOutlet, distByUnit, ledger, outletPosItems
+  ] = await Promise.all([
     prisma.outlet.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
     prisma.harvest.findMany({
       orderBy: [{ harvestDate: 'desc' }, { createdAt: 'desc' }],
@@ -298,15 +735,35 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
     prisma.outletSale.aggregate({ _sum: { pieces: true, weightKg: true, amountKsh: true }, _count: true }),
     prisma.productionUnit.findMany({ orderBy: [{ type: 'asc' }, { number: 'asc' }] }),
     prisma.stockDistribution.groupBy({ by: ['outletId'], _sum: { pieces: true, weightKg: true } }),
-    prisma.outletSale.groupBy({ by: ['outletId'], _sum: { pieces: true, weightKg: true, amountKsh: true }, _count: true })
+    prisma.outletSale.groupBy({ by: ['outletId'], _sum: { pieces: true, weightKg: true, amountKsh: true }, _count: true }),
+    prisma.stockDistribution.groupBy({ by: ['sourceUnitId'], _sum: { pieces: true, weightKg: true } }),
+    getFreshFishLedger(),
+    prisma.orderItem.findMany({
+      where: { weightKg: { gt: 0 }, order: { channel: 'pos', status: { not: 'cancelled' }, salesPoint: { not: 'farm' } } },
+      select: { weightKg: true, lineTotal: true, order: { select: { id: true, salesPoint: true } } }
+    })
   ]);
+
+  const startToday = startOfTodayEAT();
+  const outletPosMap = new Map<string, { kg: number; amountKsh: number; orderIds: Set<string> }>();
+  for (const it of outletPosItems) {
+    const key = it.order.salesPoint;
+    if (!key) continue;
+    const cur = outletPosMap.get(key) ?? { kg: 0, amountKsh: 0, orderIds: new Set<string>() };
+    cur.kg += it.weightKg ?? 0;
+    cur.amountKsh += it.lineTotal;
+    cur.orderIds.add(it.order.id);
+    outletPosMap.set(key, cur);
+  }
 
   const harvestedPieces = allHarvests.reduce((n, h) => n + h.pieces, 0);
   const harvestedKg = r3(allHarvests.reduce((n, h) => n + h.weightKg, 0));
   const distributedPieces = distAgg._sum.pieces ?? 0;
   const distributedKg = r3(distAgg._sum.weightKg ?? 0);
-  const soldPieces = saleAgg._sum.pieces ?? 0;
-  const soldKg = r3(saleAgg._sum.weightKg ?? 0);
+  const soldPieces = (saleAgg._sum.pieces ?? 0) + ledger.pos.pieces;
+  const soldKg = r3((saleAgg._sum.weightKg ?? 0) + ledger.pos.kg);
+  const soldAmountKsh = Math.round((saleAgg._sum.amountKsh ?? 0) + ledger.pos.amountKsh);
+  const soldCount = (saleAgg._count ?? 0) + ledger.pos.count;
 
   // Per-source roll-up (kept for compatibility with the stockist agent).
   const sourceMap = new Map<string, { sourceType: SourceType; sourceNumber: string; pieces: number; kg: number; harvests: number }>();
@@ -352,17 +809,31 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
     b.harvests += s.harvests;
   }
 
-  const units = sortUnits(unitsRaw.map((u) => toUnitStock(u, allHarvests)));
+  const ledgerById = new Map(ledger.sources.map((s) => [s.id, s]));
+  const distByUnitMap = new Map<string, { pieces: number; kg: number }>();
+  for (const row of distByUnit) {
+    if (!row.sourceUnitId) continue;
+    distByUnitMap.set(row.sourceUnitId, {
+      pieces: row._sum.pieces ?? 0,
+      kg: row._sum.weightKg ?? 0
+    });
+  }
+  const units = sortUnits(
+    unitsRaw.map((u) => toUnitStock(u, allHarvests, ledgerById, distByUnitMap, startToday))
+  );
   const harvests = allHarvests.slice(0, 60).map(toHarvestRecord);
 
   const outletRows: OutletStock[] = outlets.map((o) => {
     const d = distByOutlet.find((x) => x.outletId === o.id)?._sum;
     const s = saleByOutlet.find((x) => x.outletId === o.id);
     const sSum = s?._sum;
+    const posO = outletPosMap.get(o.id) ?? { kg: 0, amountKsh: 0, orderIds: new Set<string>() };
     const distPieces = d?.pieces ?? 0;
     const distKg = r3(d?.weightKg ?? 0);
-    const outPieces = sSum?.pieces ?? 0;
-    const outKg = r3(sSum?.weightKg ?? 0);
+    const posKg = r3(posO.kg);
+    const posPieces = avgWeightKg > 0 ? Math.round(posKg / avgWeightKg) : 0;
+    const outPieces = (sSum?.pieces ?? 0) + posPieces;
+    const outKg = r3((sSum?.weightKg ?? 0) + posKg);
     const pieces = Math.max(0, distPieces - outPieces);
     const kg = nonNeg(distKg - outKg);
     const lowPieces = o.lowStockPieces > 0 && pieces <= o.lowStockPieces;
@@ -378,8 +849,12 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
       distributedKg: distKg,
       soldPieces: outPieces,
       soldKg: outKg,
-      revenueKsh: sSum?.amountKsh ?? 0,
-      salesCount: s?._count ?? 0,
+      revenueKsh: Math.round((sSum?.amountKsh ?? 0) + posO.amountKsh),
+      salesCount: (s?._count ?? 0) + posO.orderIds.size,
+      posSoldPieces: posPieces,
+      posSoldKg: posKg,
+      posRevenueKsh: Math.round(posO.amountKsh),
+      posSalesCount: posO.orderIds.size,
       pieces,
       kg,
       lowStockPieces: o.lowStockPieces,
@@ -389,16 +864,16 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
   });
 
   const lowOutlets = outletRows.filter((o) => o.isLow);
-  const startToday = startOfTodayEAT();
   const todayHarvests = allHarvests.filter((h) => h.harvestDate >= startToday);
 
   return {
     harvested: { pieces: harvestedPieces, kg: harvestedKg, count: allHarvests.length },
     distributed: { pieces: distributedPieces, kg: distributedKg, count: distAgg._count },
-    sold: { pieces: soldPieces, kg: soldKg, amountKsh: saleAgg._sum.amountKsh ?? 0, count: saleAgg._count },
+    sold: { pieces: soldPieces, kg: soldKg, amountKsh: soldAmountKsh, count: soldCount },
+    posSales: ledger.pos,
     farm: {
-      pieces: Math.max(0, harvestedPieces - distributedPieces),
-      kg: nonNeg(harvestedKg - distributedKg)
+      pieces: Math.max(0, harvestedPieces - distributedPieces - ledger.pos.farm.pieces),
+      kg: nonNeg(harvestedKg - distributedKg - ledger.pos.farm.kg)
     },
     avgWeightKg,
     today: {
@@ -407,6 +882,7 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
       kg: r3(todayHarvests.reduce((n, h) => n + h.weightKg, 0))
     },
     sources,
+    freshSources: ledger.sources,
     byType,
     outlets: outletRows,
     lowStock: { count: lowOutlets.length, outlets: lowOutlets },
@@ -1030,10 +1506,94 @@ export async function deleteHarvest(id: string, actor: StockActor) {
 
 // ===================== DISTRIBUTIONS / OUTLET SALES =====================
 
+type ResolvedSource = { id: string; label: string } | null;
+
+/**
+ * Validates an explicitly picked cage/pond/hatchery, or automatically picks the
+ * cage/pond with the most stock available for the requested amount.
+ */
+async function resolveFarmSource(
+  sourceUnitId: string | null | undefined,
+  requiredKg: number,
+  requiredPieces: number,
+  freshSources: FreshFishSource[]
+): Promise<StockResult<ResolvedSource>> {
+  const wanted = (sourceUnitId ?? '').trim();
+  if (wanted) {
+    const unit = await prisma.productionUnit.findUnique({ where: { id: wanted } });
+    if (!unit) return { ok: false, error: 'Selected cage/pond was not found - refresh and pick it again.' };
+    if (!unit.active) return { ok: false, error: `${sourceLabel(unit.type, unit.number)} is inactive.` };
+    const label = sourceLabel(unit.type, unit.number);
+    if (unit.type !== 'cage' && unit.type !== 'pond') {
+      return { ok: false, error: `${label} is not a whole-tilapia source - pick a cage or pond.` };
+    }
+    const fs = freshSources.find((s) => s.id === unit.id);
+    if (!fs) return { ok: false, error: `${label} has no harvest stock.` };
+    if (requiredKg > 0 && requiredKg > fs.farmKg + 0.0005) {
+      return { ok: false, error: `Only ${fs.farmKg} kg is left on the farm from ${label}.` };
+    }
+    if (requiredPieces > 0 && requiredPieces > fs.farmPieces) {
+      return { ok: false, error: `Only ${fs.farmPieces} pieces are left on the farm from ${label}.` };
+    }
+    return { ok: true, record: { id: unit.id, label } };
+  }
+  const candidates = freshSources
+    .filter((s) => s.active && s.farmKg > 0 && (requiredKg <= 0 || s.farmKg + 0.0005 >= requiredKg))
+    .filter((s) => requiredPieces <= 0 || s.farmPieces >= requiredPieces)
+    .sort((a, b) => b.farmKg - a.farmKg || a.label.localeCompare(b.label, undefined, { numeric: true }));
+  if (candidates[0]) return { ok: true, record: { id: candidates[0].id, label: candidates[0].label } };
+  return { ok: true, record: null };
+}
+
+async function resolveOutletSource(
+  sourceUnitId: string | null | undefined,
+  requiredKg: number,
+  requiredPieces: number,
+  freshSources: FreshFishSource[],
+  outletId: string,
+  outletName: string
+): Promise<StockResult<ResolvedSource>> {
+  const wanted = (sourceUnitId ?? '').trim();
+  if (wanted) {
+    const unit = await prisma.productionUnit.findUnique({ where: { id: wanted } });
+    if (!unit) return { ok: false, error: 'Selected cage/pond was not found - refresh and pick it again.' };
+    if (!unit.active) return { ok: false, error: `${sourceLabel(unit.type, unit.number)} is inactive.` };
+    const label = sourceLabel(unit.type, unit.number);
+    if (unit.type !== 'cage' && unit.type !== 'pond') {
+      return { ok: false, error: `${label} is not a whole-tilapia source - pick a cage or pond.` };
+    }
+    const fs = freshSources.find((s) => s.id === unit.id);
+    const availKg = fs?.outlets.find((o) => o.outletId === outletId)?.availableKg ?? 0;
+    const availPieces = fs?.outlets.find((o) => o.outletId === outletId)?.availablePieces ?? 0;
+    if (!fs || requiredKg > availKg + 0.0005) {
+      return { ok: false, error: `Only ${availKg} kg from ${label} is at the ${outletName} outlet.` };
+    }
+    if (requiredPieces > 0 && requiredPieces > availPieces) {
+      return { ok: false, error: `Only ${availPieces} pieces from ${label} are at the ${outletName} outlet.` };
+    }
+    return { ok: true, record: { id: unit.id, label } };
+  }
+  const candidates = freshSources
+    .filter((s) => s.active)
+    .map((s) => ({ s, avail: s.outlets.find((o) => o.outletId === outletId) }))
+    .filter(({ avail }) => avail && avail.availableKg > 0 && (requiredKg <= 0 || avail.availableKg + 0.0005 >= requiredKg))
+    .filter(({ avail }) => requiredPieces <= 0 || (avail?.availablePieces ?? 0) >= requiredPieces)
+    .sort((a, b) => (b.avail?.availableKg ?? 0) - (a.avail?.availableKg ?? 0));
+  if (candidates[0]) return { ok: true, record: { id: candidates[0].s.id, label: candidates[0].s.label } };
+  return { ok: true, record: null };
+}
+
 export async function recordDistribution(
-  input: { outletId?: string; outlet?: string; pieces: number; weightKg: number; note?: string | null },
+  input: {
+    outletId?: string;
+    outlet?: string;
+    pieces: number;
+    weightKg: number;
+    sourceUnitId?: string | null;
+    note?: string | null;
+  },
   actor: StockActor
-): Promise<StockResult<{ id: string; pieces: number; weightKg: number; estimated: boolean; outletName: string }>> {
+): Promise<StockResult<{ id: string; pieces: number; weightKg: number; estimated: boolean; outletName: string; sourceUnitId: string | null; sourceLabel: string | null }>> {
   const outlet = input.outletId
     ? await prisma.outlet.findUnique({ where: { id: input.outletId } })
     : await findOutlet(input.outlet || '');
@@ -1055,8 +1615,26 @@ export async function recordDistribution(
     return { ok: false, error: `Only ${snapshot.farm.pieces} pieces are left on the farm.` };
   if (declaredKg > snapshot.farm.kg) return { ok: false, error: `Only ${snapshot.farm.kg} kg are left on the farm.` };
 
+  const sourceRes = await resolveFarmSource(
+    input.sourceUnitId,
+    weightKg,
+    declaredPieces,
+    snapshot.freshSources
+  );
+  if (!sourceRes.ok) return sourceRes;
+  const source = sourceRes.record;
+
   const dist = await prisma.stockDistribution.create({
-    data: { outletId: outlet.id, pieces, weightKg, estimated, note: input.note?.trim() || null, recordedBy: actor.name }
+    data: {
+      outletId: outlet.id,
+      sourceUnitId: source?.id ?? null,
+      sourceLabel: source?.label ?? null,
+      pieces,
+      weightKg,
+      estimated,
+      note: input.note?.trim() || null,
+      recordedBy: actor.name
+    }
   });
   await logActivity({
     actorType: actor.type,
@@ -1065,9 +1643,20 @@ export async function recordDistribution(
     action: 'stock.distribute',
     entityType: 'StockDistribution',
     entityId: dist.id,
-    summary: `sent ${pieces} pieces (${weightKg} kg) to the ${outlet.name} outlet`
+    summary: `sent ${pieces} pieces (${weightKg} kg) to the ${outlet.name} outlet${source ? ` from ${source.label}` : ''}`
   });
-  return { ok: true, record: { id: dist.id, pieces, weightKg, estimated, outletName: outlet.name } };
+  return {
+    ok: true,
+    record: {
+      id: dist.id,
+      pieces,
+      weightKg,
+      estimated,
+      outletName: outlet.name,
+      sourceUnitId: source?.id ?? null,
+      sourceLabel: source?.label ?? null
+    }
+  };
 }
 
 export async function recordSale(
@@ -1078,11 +1667,21 @@ export async function recordSale(
     weightKg: number;
     amountKsh?: number;
     channel?: string;
+    sourceUnitId?: string | null;
     note?: string | null;
   },
   actor: StockActor
 ): Promise<
-  StockResult<{ id: string; pieces: number; weightKg: number; estimated: boolean; amountKsh: number; outletName: string }>
+  StockResult<{
+    id: string;
+    pieces: number;
+    weightKg: number;
+    estimated: boolean;
+    amountKsh: number;
+    outletName: string;
+    sourceUnitId: string | null;
+    sourceLabel: string | null;
+  }>
 > {
   const outlet = input.outletId
     ? await prisma.outlet.findUnique({ where: { id: input.outletId } })
@@ -1109,10 +1708,23 @@ export async function recordSale(
   if (declaredKg > outletStock.kg)
     return { ok: false, error: `Only ${outletStock.kg} kg are at the ${outlet.name} outlet.` };
 
+  const sourceRes = await resolveOutletSource(
+    input.sourceUnitId,
+    weightKg,
+    declaredPieces,
+    snapshot.freshSources,
+    outlet.id,
+    outlet.name
+  );
+  if (!sourceRes.ok) return sourceRes;
+  const source = sourceRes.record;
+
   const channel = (input.channel || 'counter').trim();
   const sale = await prisma.outletSale.create({
     data: {
       outletId: outlet.id,
+      sourceUnitId: source?.id ?? null,
+      sourceLabel: source?.label ?? null,
       pieces,
       weightKg,
       estimated,
@@ -1129,9 +1741,21 @@ export async function recordSale(
     action: 'stock.sale',
     entityType: 'OutletSale',
     entityId: sale.id,
-    summary: `sold ${pieces} pieces (${weightKg} kg) at the ${outlet.name} outlet for KSh ${amountKsh.toLocaleString('en-KE')}`
+    summary: `sold ${pieces} pieces (${weightKg} kg) at the ${outlet.name} outlet for KSh ${amountKsh.toLocaleString('en-KE')}${source ? ` from ${source.label}` : ''}`
   });
-  return { ok: true, record: { id: sale.id, pieces, weightKg, estimated, amountKsh, outletName: outlet.name } };
+  return {
+    ok: true,
+    record: {
+      id: sale.id,
+      pieces,
+      weightKg,
+      estimated,
+      amountKsh,
+      outletName: outlet.name,
+      sourceUnitId: source?.id ?? null,
+      sourceLabel: source?.label ?? null
+    }
+  };
 }
 
 export async function createOutlet(name: string, actor: StockActor): Promise<StockResult<{ id: string; name: string }>> {

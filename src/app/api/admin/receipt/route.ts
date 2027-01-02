@@ -32,7 +32,8 @@ export async function POST(req: NextRequest) {
         quantity: it.quantity,
         lineTotal: it.lineTotal,
         weightKg: it.weightKg ?? undefined,
-        unitPrice: it.unitPrice
+        unitPrice: it.unitPrice,
+        sourceLabel: it.sourceLabel ?? null
       })),
       subtotal: order.subtotal,
       deliveryFee: order.deliveryFee,

@@ -17,6 +17,7 @@ export async function POST(req: NextRequest) {
         weightKg: body.weightKg,
         amountKsh: body.amountKsh,
         channel: body.channel,
+        sourceUnitId: body.sourceUnitId,
         note: body.note
       },
       { type: 'staff', id: staff.clerkUserId, name: staff.name }

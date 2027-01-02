@@ -15,10 +15,16 @@ const EMPTY: StockView = {
   harvested: { pieces: 0, kg: 0, count: 0 },
   distributed: { pieces: 0, kg: 0, count: 0 },
   sold: { pieces: 0, kg: 0, amountKsh: 0, count: 0 },
+  posSales: {
+    kg: 0, pieces: 0, amountKsh: 0, count: 0,
+    farm: { kg: 0, pieces: 0, amountKsh: 0, count: 0 },
+    outlet: { kg: 0, pieces: 0, amountKsh: 0, count: 0 }
+  },
   farm: { pieces: 0, kg: 0 },
   avgWeightKg: 0,
   today: { harvests: 0, pieces: 0, kg: 0 },
   sources: [],
+  freshSources: [],
   byType: {
     cage: { pieces: 0, kg: 0, units: 0, harvests: 0 },
     pond: { pieces: 0, kg: 0, units: 0, harvests: 0 },
@@ -331,13 +337,36 @@ export default function FarmStockDashboard({
                     <div className="text-secondary text-right">{fmtDate(u.expectedHarvestDate)}</div>
                     <div className="flex items-center gap-1.5 text-muted"><Scale className="w-3 h-3 shrink-0" /> Harvested to date</div>
                     <div className="text-secondary text-right font-medium">{u.piecesHarvested.toLocaleString()} pcs · {u.kgHarvested.toLocaleString()} kg</div>
+                    <div className="flex items-center gap-1.5 text-muted"><Boxes className="w-3 h-3 shrink-0" /> Remaining (farm + outlets)</div>
+                    <div className="text-primary text-right font-semibold">{(u.remainingPieces ?? 0).toLocaleString()} pcs · {(u.remainingKg ?? 0).toLocaleString()} kg</div>
+                    <div className="flex items-center gap-1.5 text-muted pl-4">On the farm</div>
+                    <div className="text-secondary text-right">{(u.farmPieces ?? 0).toLocaleString()} pcs · {(u.farmKg ?? 0).toLocaleString()} kg</div>
+                    {(u.soldKg ?? 0) > 0 && (
+                      <>
+                        <div className="flex items-center gap-1.5 text-muted pl-4">Sold</div>
+                        <div className="text-secondary text-right">{(u.soldPieces ?? 0).toLocaleString()} pcs · {(u.soldKg ?? 0).toLocaleString()} kg</div>
+                      </>
+                    )}
+                    {(u.distributedKg ?? 0) > 0 && (
+                      <>
+                        <div className="flex items-center gap-1.5 text-muted pl-4">Sent to outlets</div>
+                        <div className="text-secondary text-right">{(u.distributedPieces ?? 0).toLocaleString()} pcs · {(u.distributedKg ?? 0).toLocaleString()} kg</div>
+                      </>
+                    )}
                   </div>
 
-                  {u.lastHarvestAt && (
+                  {(u.lastHarvestAt || (u.harvestsToday ?? 0) > 0) && (
                     <div className="flex flex-wrap gap-1.5">
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border-color)] text-secondary">
-                        Last harvest: {u.lastHarvestPieces.toLocaleString()} pcs · {u.lastHarvestKg.toLocaleString()} kg
-                      </span>
+                      {u.lastHarvestAt && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border-color)] text-secondary">
+                          Last harvest: {u.lastHarvestPieces.toLocaleString()} pcs · {u.lastHarvestKg.toLocaleString()} kg
+                        </span>
+                      )}
+                      {(u.harvestsToday ?? 0) > 0 && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--accent)]/10 text-[var(--accent)] font-medium">
+                          {u.harvestsToday} harvest{u.harvestsToday === 1 ? '' : 's'} today
+                        </span>
+                      )}
                     </div>
                   )}
 

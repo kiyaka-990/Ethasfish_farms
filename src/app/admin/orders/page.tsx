@@ -204,9 +204,16 @@ export default function AdminOrdersPage() {
 
               <div className="space-y-1 mb-4 text-xs">
                 {o.items.map((it: any) => (
-                  <div key={it.id} className="flex items-center justify-between text-secondary">
-                    <span>{it.productName} · {it.variantLabel}{it.weightKg != null ? '' : ` × ${it.quantity}`}</span>
-                    <span>{fmtKsh(it.lineTotal)}</span>
+                  <div key={it.id} className="flex items-center justify-between gap-2 text-secondary">
+                    <span>
+                      {it.productName} · {it.variantLabel}{it.weightKg != null ? '' : ` × ${it.quantity}`}
+                      {it.sourceLabel && (
+                        <span className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent)]/10 text-[var(--accent)] font-medium">
+                          from {it.sourceLabel}
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0">{fmtKsh(it.lineTotal)}</span>
                   </div>
                 ))}
               </div>

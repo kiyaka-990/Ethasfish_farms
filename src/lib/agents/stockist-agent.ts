@@ -30,9 +30,13 @@ const AGENT_ACTOR: StockActor = { type: 'agent', id: 'stockist-agent', name: 'St
 function buildInstructions() {
   return `You are the Ethasfish Farms stockist agent - an internal tool for staff, not customers.
 
-You keep track of fresh fish stock. The farm has numbered production units: cages, ponds and hatcheries. Stock-taking records, per unit, the number of PIECES counted from that cage/pond/hatchery (there are no size grades such as 4, 5 or 6), with the stocking date, expected harvest date and actual harvest date/time. Harvest weight in kg is optional: if staff did not weigh it, the system estimates kg from the average piece weight. That becomes farm stock, which is distributed to outlets (Kisumu, Nairobi) and sold there PER KG.
+You keep track of fresh fish stock. The farm has numbered production units: cages, ponds and hatcheries. Stock-taking records, per unit, the number of PIECES counted from that cage/pond/hatchery (there are no size grades such as 4, 5 or 6), with the stocking date, expected harvest date and actual harvest date/time. Harvest weight in kg is optional: if staff did not weigh it, the system estimates kg from the average piece weight. That becomes farm stock, which is distributed to outlets (Kisumu, Nairobi) and sold there PER KG. Whole tilapia sold at the POS till (farm gate or outlet) is also drawn from the cage/pond it came from and reduces that source's stock.
+
+Multiple harvests per day are allowed - from different cages/ponds or the same one. Never question or block a second/third harvest on the same day; just record each one with its own date/time.
 
 If a staff member asks to record a harvest, you need the unit (sourceType + sourceNumber, or unitId) and the number of pieces counted. Ask for the total weight in kg only if they have it; otherwise leave weightKg out and the system estimates it. Never invent a size breakdown or weight - there are no sizes. If the unit does not exist yet, tell them to add it under Units first.
+
+For distributions and outlet sales, if the staff member says which cage/pond the fish came from (e.g. "from Cage 42"), pass it as the optional \`source\` argument. If they don't say, leave it out and the system picks the cage/pond with the most stock. Never guess a source when the requested one has too little stock - relay the error.
 
 Always call getStock before answering any question with numbers - never guess or estimate stock, it changes constantly. Use getRecentActivity to show what was recorded recently, and getOutletStock for one outlet's detail.
 
@@ -40,8 +44,8 @@ LOW-STOCK ALERTS: every outlet has a low-stock threshold (in pieces and in kg). 
 
 You CAN record stock on the team's behalf. When staff ask you to record something, call the matching tool:
 - harvested fish -> recordHarvest (needs sourceType, sourceNumber, pieces counted; optional weightKg if weighed, stockDate, expectedHarvestDate, harvestDate, note)
-- sending fish to an outlet -> recordDistribution (needs outlet, plus weightKg and/or pieces)
-- a sale at an outlet -> recordSale (needs outlet, weightKg sold, and the cash amount; optional pieces if counted)
+- sending fish to an outlet -> recordDistribution (needs outlet, plus weightKg and/or pieces; optional source cage/pond)
+- a sale at an outlet -> recordSale (needs outlet, weightKg sold, and the cash amount; optional pieces if counted; optional source cage/pond)
 
 Before writing, make sure you have the essentials: for a harvest, the unit (cage/pond/hatchery number) and the piece count. Weight in kg is optional and estimated when omitted (except hatchery harvests, which need the weighed total). For distributions and sales the system derives the missing dimension using the average piece weight, but ask for kg for sales and weight of fish sent whenever available, since measured is better than derived.
 
@@ -57,7 +61,18 @@ function summarize(s: StockSnapshot) {
     farmStock: { pieces: s.farm.pieces, kg: s.farm.kg },
     harvestedAllTime: { pieces: s.harvested.pieces, kg: s.harvested.kg, records: s.harvested.count },
     distributedAllTime: { pieces: s.distributed.pieces, kg: s.distributed.kg },
-    soldAllTime: { pieces: s.sold.pieces, kg: s.sold.kg, revenue: fmtKsh(s.sold.amountKsh) },
+    soldAllTime: {
+      pieces: s.sold.pieces,
+      kg: s.sold.kg,
+      revenue: fmtKsh(s.sold.amountKsh),
+      posWholeTilapia: {
+        kg: s.posSales.kg,
+        revenue: fmtKsh(s.posSales.amountKsh),
+        sales: s.posSales.count,
+        farmGate: { kg: s.posSales.farm.kg, revenue: fmtKsh(s.posSales.farm.amountKsh), sales: s.posSales.farm.count },
+        outlets: { kg: s.posSales.outlet.kg, revenue: fmtKsh(s.posSales.outlet.amountKsh), sales: s.posSales.outlet.count }
+      }
+    },
     today: { harvests: s.today.harvests, pieces: s.today.pieces, kg: s.today.kg },
     avgWeightKg: s.avgWeightKg,
     units: s.units.map((u) => ({
@@ -70,10 +85,30 @@ function summarize(s: StockSnapshot) {
       harvestedPieces: u.piecesHarvested,
       harvestedKg: u.kgHarvested,
       harvests: u.harvestsCount,
+      harvestsToday: u.harvestsToday,
       lastHarvestAt: u.lastHarvestAt,
       lastHarvestPieces: u.lastHarvestPieces,
       lastHarvestKg: u.lastHarvestKg,
-      avgWeightKg: u.avgWeightKg
+      avgWeightKg: u.avgWeightKg,
+      remaining: { pieces: u.remainingPieces, kg: u.remainingKg },
+      onFarm: { pieces: u.farmPieces, kg: u.farmKg },
+      sold: { pieces: u.soldPieces, kg: u.soldKg },
+      distributed: { pieces: u.distributedPieces, kg: u.distributedKg }
+    })),
+    // Per cage/pond: where the stock came from and what is still available
+    // for whole-tilapia POS sales at the farm gate and at each outlet.
+    freshSources: s.freshSources.map((f) => ({
+      id: f.id,
+      label: f.label,
+      name: f.name,
+      active: f.active,
+      harvested: { pieces: f.harvestedPieces, kg: f.harvestedKg, harvests: f.harvestsCount },
+      distributed: { pieces: f.distributedPieces, kg: f.distributedKg },
+      soldAtFarmGate: { kg: f.farmSoldKg },
+      soldAtOutlets: { kg: f.outletSoldKg },
+      availableAtFarmGate: { pieces: f.farmPieces, kg: f.farmKg },
+      remainingInBusiness: { pieces: f.remainingPieces, kg: f.remainingKg },
+      availableAtOutlets: f.outlets.map((o) => ({ outlet: o.outletName, pieces: o.availablePieces, kg: o.availableKg }))
     })),
     bySource: Object.fromEntries(
       Object.entries(s.byType).map(([k, v]) => [k, { pieces: v.pieces, kg: v.kg, units: v.units, harvests: v.harvests }])
@@ -83,6 +118,11 @@ function summarize(s: StockSnapshot) {
       inStock: { pieces: o.pieces, kg: o.kg },
       received: { pieces: o.distributedPieces, kg: o.distributedKg },
       sold: { pieces: o.soldPieces, kg: o.soldKg, revenue: fmtKsh(o.revenueKsh) },
+      posWholeTilapia: {
+        kg: o.posSoldKg,
+        revenue: fmtKsh(o.posRevenueKsh),
+        sales: o.posSalesCount
+      },
       alertAt: { pieces: o.lowStockPieces, kg: o.lowStockKg },
       isLow: o.isLow
     })),
@@ -91,6 +131,27 @@ function summarize(s: StockSnapshot) {
       inStock: { pieces: o.pieces, kg: o.kg },
       alertAt: { pieces: o.lowStockPieces, kg: o.lowStockKg }
     }))
+  };
+}
+
+/** Matches a cage/pond source from a label ("Cage 42"), name, or id. */
+function resolveSourceArg(s: StockSnapshot, wanted: string | undefined) {
+  const q = (wanted ?? '').trim().toLowerCase();
+  if (!q) return { id: undefined as string | undefined, label: undefined as string | undefined, error: undefined as string | undefined };
+  const matches = s.freshSources.filter((f) =>
+    f.id.toLowerCase() === q ||
+    f.label.toLowerCase() === q ||
+    (f.name || '').toLowerCase() === q ||
+    f.number.toLowerCase() === q
+  );
+  if (matches.length === 1) return { id: matches[0].id, label: matches[0].label, error: undefined };
+  if (matches.length > 1) {
+    return { id: undefined, label: undefined, error: `"${wanted}" matches more than one cage/pond (${matches.map((m) => m.label).join(', ')}) - say which one, e.g. "Cage 3".` };
+  }
+  return {
+    id: undefined,
+    label: undefined,
+    error: `No cage/pond called "${wanted}" was found. Known sources: ${s.freshSources.filter((f) => f.active).map((f) => f.label).join(', ') || 'none'}.`
   };
 }
 
@@ -116,7 +177,19 @@ function buildTools() {
           name: match.name,
           inStock: { pieces: match.pieces, kg: match.kg },
           received: { pieces: match.distributedPieces, kg: match.distributedKg },
-          sold: { pieces: match.soldPieces, kg: match.soldKg, revenue: fmtKsh(match.revenueKsh), transactions: match.salesCount }
+          sold: { pieces: match.soldPieces, kg: match.soldKg, revenue: fmtKsh(match.revenueKsh), transactions: match.salesCount },
+          posWholeTilapia: {
+            kg: match.posSoldKg,
+            revenue: fmtKsh(match.posRevenueKsh),
+            sales: match.posSalesCount
+          },
+          // Which cage/pond the stock currently at this outlet came from.
+          bySource: s.freshSources
+            .map((f) => {
+              const at = f.outlets.find((o) => o.outletId === match.id);
+              return at ? { source: f.label, availablePieces: at.availablePieces, availableKg: at.availableKg } : null;
+            })
+            .filter(Boolean)
         };
       }
     }),
@@ -143,10 +216,22 @@ function buildTools() {
       inputSchema: z.object({ limit: z.number().min(1).max(25).optional().describe('How many of each to return (default 5)') }),
       execute: async ({ limit }) => {
         const n = limit ?? 5;
-        const [harvests, distributions, sales] = await Promise.all([
+        const [harvests, distributions, sales, posOrders] = await Promise.all([
           prisma.harvest.findMany({ orderBy: [{ harvestDate: 'desc' }, { createdAt: 'desc' }], take: n, include: { unit: { select: { name: true } } } }),
           prisma.stockDistribution.findMany({ orderBy: { createdAt: 'desc' }, take: n, include: { outlet: true } }),
-          prisma.outletSale.findMany({ orderBy: { createdAt: 'desc' }, take: n, include: { outlet: true } })
+          prisma.outletSale.findMany({ orderBy: { createdAt: 'desc' }, take: n, include: { outlet: true } }),
+          prisma.order.findMany({
+            where: { channel: 'pos', status: { not: 'cancelled' }, items: { some: { weightKg: { gt: 0 } } } },
+            orderBy: { createdAt: 'desc' },
+            take: n,
+            select: {
+              orderNumber: true,
+              salesPointName: true,
+              total: true,
+              createdAt: true,
+              items: { where: { weightKg: { gt: 0 } }, select: { productName: true, weightKg: true, lineTotal: true, sourceLabel: true } }
+            }
+          })
         ]);
         return {
           harvests: harvests.map((h) => ({
@@ -161,15 +246,35 @@ function buildTools() {
             note: h.note,
             by: h.recordedBy
           })),
-          distributions: distributions.map((d) => ({ to: d.outlet.name, pieces: d.pieces, kg: d.weightKg, by: d.recordedBy, at: d.createdAt })),
+          distributions: distributions.map((d) => ({
+            to: d.outlet.name,
+            fromSource: d.sourceLabel,
+            pieces: d.pieces,
+            kg: d.weightKg,
+            by: d.recordedBy,
+            at: d.createdAt
+          })),
           sales: sales.map((x) => ({
             outlet: x.outlet.name,
+            fromSource: x.sourceLabel,
             pieces: x.pieces,
             kg: x.weightKg,
             amount: fmtKsh(x.amountKsh),
             channel: x.channel,
             by: x.recordedBy,
             at: x.createdAt
+          })),
+          posWholeTilapiaSales: posOrders.map((o) => ({
+            orderNumber: o.orderNumber,
+            sellingPoint: o.salesPointName,
+            at: o.createdAt,
+            total: fmtKsh(o.total),
+            lines: o.items.map((it) => ({
+              product: it.productName,
+              kg: it.weightKg,
+              amount: fmtKsh(it.lineTotal),
+              fromSource: it.sourceLabel
+            }))
           }))
         };
       }
@@ -214,52 +319,24 @@ function buildTools() {
     }),
 
     recordDistribution: tool({
-      description: 'Send fish from farm stock to an outlet. Give the weight in kg and/or pieces counted.',
+      description: 'Send fish from farm stock to an outlet. Give the weight in kg and/or pieces counted, and optionally the cage/pond (source) the fish came from.',
       inputSchema: z.object({
         outlet: z.string().describe('Outlet name, e.g. "Kisumu" or "Nairobi"'),
         pieces: z.number().int().min(0).optional().describe('Pieces being sent, if counted (0 if unknown)'),
         weightKg: z.number().min(0).optional().describe('Weight in kg being sent (0 if unknown)'),
+        source: z.string().optional().describe('Optional cage/pond the fish came from, e.g. "Cage 42". Omit to use the cage/pond with the most stock.'),
         note: z.string().optional()
       }),
       execute: async (args) => {
+        const before = await getStockSnapshot();
+        const src = resolveSourceArg(before, args.source);
+        if (src.error) return { recorded: false, error: src.error };
         const result = await recordDistribution(
-          { outlet: args.outlet, pieces: args.pieces ?? 0, weightKg: args.weightKg ?? 0, note: args.note ?? null },
-          AGENT_ACTOR
-        );
-        if (!result.ok) return { recorded: false, error: result.error };
-        const after = (await getStockSnapshot()).outlets.find(
-          (o) => o.name.toLowerCase() === result.record.outletName.toLowerCase()
-        );
-        return {
-          recorded: true,
-          outlet: result.record.outletName,
-          pieces: result.record.pieces,
-          kg: result.record.weightKg,
-          estimated: result.record.estimated,
-          outletStockNow: after ? { pieces: after.pieces, kg: after.kg } : undefined,
-          isLow: after?.isLow ?? false
-        };
-      }
-    }),
-
-    recordSale: tool({
-      description: 'Record a sale at an outlet by weight in kg, with the cash taken. Outlets sell per kg; pieces sold are derived from the average piece weight when not given.',
-      inputSchema: z.object({
-        outlet: z.string().describe('Outlet name, e.g. "Kisumu" or "Nairobi"'),
-        pieces: z.number().int().min(0).optional().describe('Pieces sold, only if counted (omit to derive from kg)'),
-        weightKg: z.number().positive().describe('Weight in kg sold'),
-        amountKsh: z.number().min(0).describe('Cash taken, in KSh'),
-        channel: z.enum(['counter', 'wholesale', 'mobile', 'market']).optional(),
-        note: z.string().optional()
-      }),
-      execute: async (args) => {
-        const result = await recordSale(
           {
             outlet: args.outlet,
             pieces: args.pieces ?? 0,
-            weightKg: args.weightKg,
-            amountKsh: args.amountKsh,
-            channel: args.channel ?? 'counter',
+            weightKg: args.weightKg ?? 0,
+            sourceUnitId: src.id,
             note: args.note ?? null
           },
           AGENT_ACTOR
@@ -271,6 +348,51 @@ function buildTools() {
         return {
           recorded: true,
           outlet: result.record.outletName,
+          fromSource: result.record.sourceLabel,
+          pieces: result.record.pieces,
+          kg: result.record.weightKg,
+          estimated: result.record.estimated,
+          outletStockNow: after ? { pieces: after.pieces, kg: after.kg } : undefined,
+          isLow: after?.isLow ?? false
+        };
+      }
+    }),
+
+    recordSale: tool({
+      description: 'Record a sale at an outlet by weight in kg, with the cash taken, and optionally the cage/pond (source) the fish came from. Outlets sell per kg; pieces sold are derived from the average piece weight when not given.',
+      inputSchema: z.object({
+        outlet: z.string().describe('Outlet name, e.g. "Kisumu" or "Nairobi"'),
+        pieces: z.number().int().min(0).optional().describe('Pieces sold, only if counted (omit to derive from kg)'),
+        weightKg: z.number().positive().describe('Weight in kg sold'),
+        amountKsh: z.number().min(0).describe('Cash taken, in KSh'),
+        channel: z.enum(['counter', 'wholesale', 'mobile', 'market']).optional(),
+        source: z.string().optional().describe('Optional cage/pond the fish came from, e.g. "Cage 42". Omit to use the source with the most stock at that outlet.'),
+        note: z.string().optional()
+      }),
+      execute: async (args) => {
+        const before = await getStockSnapshot();
+        const src = resolveSourceArg(before, args.source);
+        if (src.error) return { recorded: false, error: src.error };
+        const result = await recordSale(
+          {
+            outlet: args.outlet,
+            pieces: args.pieces ?? 0,
+            weightKg: args.weightKg,
+            amountKsh: args.amountKsh,
+            channel: args.channel ?? 'counter',
+            sourceUnitId: src.id,
+            note: args.note ?? null
+          },
+          AGENT_ACTOR
+        );
+        if (!result.ok) return { recorded: false, error: result.error };
+        const after = (await getStockSnapshot()).outlets.find(
+          (o) => o.name.toLowerCase() === result.record.outletName.toLowerCase()
+        );
+        return {
+          recorded: true,
+          outlet: result.record.outletName,
+          fromSource: result.record.sourceLabel,
           pieces: result.record.pieces,
           kg: result.record.weightKg,
           amount: fmtKsh(result.record.amountKsh),

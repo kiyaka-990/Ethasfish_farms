@@ -211,6 +211,9 @@ model OrderItem {
   unitPrice    Int
   quantity     Int
   weightKg     Float? // POS weighed sale (whole tilapia): kg sold. quantity is 1 and unitPrice is the price per kg.
+  sourceUnitId String? // POS fresh-fish sale: cage/pond the whole tilapia was sold from
+  sourceUnit   ProductionUnit? @relation(fields: [sourceUnitId], references: [id], onDelete: SetNull)
+  sourceLabel  String? // snapshot, e.g. "Cage 42"
   lineTotal    Int
 }
 
@@ -388,6 +391,9 @@ model ProductionUnit {
   notes               String?
   active              Boolean   @default(true)
   harvests            Harvest[]
+  distributions       StockDistribution[]
+  outletSales         OutletSale[]
+  orderItems          OrderItem[]
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
@@ -431,32 +437,38 @@ model Harvest {
 }
 
 model StockDistribution {
-  id         String   @id @default(cuid())
-  outletId   String
-  outlet     Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
-  pieces     Int      @default(0)
-  weightKg   Float    @default(0)
-  estimated  Boolean  @default(false) // true when kg (or pieces) was derived from average weight, not measured
-  note       String?
-  recordedBy String?
-  createdAt  DateTime @default(now())
+  id           String   @id @default(cuid())
+  outletId     String
+  outlet       Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  sourceUnitId String?  // cage/pond the fish were sent from
+  sourceUnit   ProductionUnit? @relation(fields: [sourceUnitId], references: [id], onDelete: SetNull)
+  sourceLabel  String?  // snapshot, e.g. "Cage 42"
+  pieces       Int      @default(0)
+  weightKg     Float    @default(0)
+  estimated    Boolean  @default(false) // true when kg (or pieces) was derived from average weight, not measured
+  note         String?
+  recordedBy   String?
+  createdAt    DateTime @default(now())
 
   @@index([outletId])
   @@index([createdAt])
 }
 
 model OutletSale {
-  id         String   @id @default(cuid())
-  outletId   String
-  outlet     Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
-  pieces     Int      @default(0) // pieces sold (derived from kg when unknown)
-  weightKg   Float    @default(0) // weight sold in kg (outlets sell per kg)
-  estimated  Boolean  @default(false) // true when pieces (or kg) was derived from average weight, not counted/weighed
-  amountKsh  Int      @default(0) // cash taken at the outlet
-  channel    String   @default("counter") // counter | wholesale | mobile | market
-  note       String?
-  recordedBy String?
-  createdAt  DateTime @default(now())
+  id           String   @id @default(cuid())
+  outletId     String
+  outlet       Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  sourceUnitId String?  // cage/pond the sold fish came from
+  sourceUnit   ProductionUnit? @relation(fields: [sourceUnitId], references: [id], onDelete: SetNull)
+  sourceLabel  String?  // snapshot, e.g. "Cage 42"
+  pieces       Int      @default(0) // pieces sold (derived from kg when unknown)
+  weightKg     Float    @default(0) // weight sold in kg (outlets sell per kg)
+  estimated    Boolean  @default(false) // true when pieces (or kg) was derived from average weight, not counted/weighed
+  amountKsh    Int      @default(0) // cash taken at the outlet
+  channel      String   @default("counter") // counter | wholesale | mobile | market
+  note         String?
+  recordedBy   String?
+  createdAt    DateTime @default(now())
 
   @@index([outletId, createdAt])
 }

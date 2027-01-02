@@ -25,10 +25,16 @@ const emptySnapshot: Snapshot = {
   harvested: { pieces: 0, kg: 0, count: 0 },
   distributed: { pieces: 0, kg: 0, count: 0 },
   sold: { pieces: 0, kg: 0, amountKsh: 0, count: 0 },
+  posSales: {
+    kg: 0, pieces: 0, amountKsh: 0, count: 0,
+    farm: { kg: 0, pieces: 0, amountKsh: 0, count: 0 },
+    outlet: { kg: 0, pieces: 0, amountKsh: 0, count: 0 }
+  },
   farm: { pieces: 0, kg: 0 },
   avgWeightKg: 0,
   today: { harvests: 0, pieces: 0, kg: 0 },
   sources: [],
+  freshSources: [],
   byType: {
     cage: { pieces: 0, kg: 0, units: 0, harvests: 0 },
     pond: { pieces: 0, kg: 0, units: 0, harvests: 0 },
@@ -48,12 +54,14 @@ export default function AdminStockPage() {
 
   // Distribute form
   const [distOutlet, setDistOutlet] = useState('');
+  const [distSource, setDistSource] = useState('');
   const [dPieces, setDPieces] = useState('');
   const [dKg, setDKg] = useState('');
   const [dNote, setDNote] = useState('');
 
   // Sale form (outlets sell by weight in kg)
   const [saleOutlet, setSaleOutlet] = useState('');
+  const [saleSource, setSaleSource] = useState('');
   const [sKg, setSKg] = useState('');
   const [sAmount, setSAmount] = useState('');
   const [sChannel, setSChannel] = useState('counter');
@@ -99,6 +107,15 @@ export default function AdminStockPage() {
   }, [messages, chatting]);
 
   const isAdmin = snap.role === 'admin';
+  // Active cage/pond sources with stock still on the farm (for distributions).
+  const farmSourceOptions = (snap.freshSources || []).filter(s => s.active && s.farmKg > 0);
+  // Sources with stock at the selected outlet (for outlet counter sales).
+  const saleOutletObj = snap.outlets.find(o => o.name === saleOutlet);
+  const outletSourceOptions = (snap.freshSources || []).filter(s =>
+    s.active && (s.outlets.find(x => x.outletId === saleOutletObj?.id)?.availableKg ?? 0) > 0
+  );
+  const pickedSaleSource = outletSourceOptions.find(s => s.id === saleSource) ?? null;
+  const pickedSaleSourceKg = pickedSaleSource?.outlets.find(x => x.outletId === saleOutletObj?.id)?.availableKg ?? 0;
 
   function sendToTab(next: Tab, outletName: string) {
     if (next === 'distribute') setDistOutlet(outletName);
@@ -135,7 +152,7 @@ export default function AdminStockPage() {
     if (!distOutlet) return toast.error('Pick an outlet');
     if (!pieces && !kg) return toast.error('Enter pieces and/or weight');
     const ok = await post('/api/admin/stock/distribute', {
-      outlet: distOutlet, pieces, weightKg: kg, note: dNote || null
+      outlet: distOutlet, pieces, weightKg: kg, sourceUnitId: distSource || undefined, note: dNote || null
     });
     if (ok) {
       toast.success(`Sent ${pieces || '~'} ${pieces ? 'pcs' : ''}${pieces && kg ? ' / ' : ''}${kg || ''}${kg ? ' kg' : ''} to ${distOutlet}`);
@@ -151,7 +168,8 @@ export default function AdminStockPage() {
     if (kg <= 0) return toast.error('Enter the weight sold in kg');
     if (!amount) return toast.error('Enter the cash taken');
     const ok = await post('/api/admin/stock/sale', {
-      outlet: saleOutlet, pieces: 0, weightKg: kg, amountKsh: amount, channel: sChannel, note: sNote || null
+      outlet: saleOutlet, pieces: 0, weightKg: kg, amountKsh: amount, channel: sChannel,
+      sourceUnitId: saleSource || undefined, note: sNote || null
     });
     if (ok) {
       toast.success(`Sale recorded at ${saleOutlet} - ${kg} kg · ${fmtKsh(amount)}`);
@@ -262,9 +280,11 @@ export default function AdminStockPage() {
           <p className="text-xs text-secondary mt-0.5">{snap.today.kg.toLocaleString()} kg · {snap.today.harvests} harvest{snap.today.harvests === 1 ? '' : 's'}</p>
         </div>
         <div className="glass-strong rounded-2xl p-5">
-          <p className="text-[11px] uppercase tracking-wider text-muted">Revenue at Outlets</p>
+          <p className="text-[11px] uppercase tracking-wider text-muted">Fresh-Fish Sales (counter + POS)</p>
           <p className="font-display text-xl font-bold text-primary mt-1">{fmtKsh(snap.sold.amountKsh)}</p>
-          <p className="text-xs text-secondary mt-0.5">{snap.sold.pieces.toLocaleString()} pcs · {snap.sold.kg.toLocaleString()} kg sold</p>
+          <p className="text-xs text-secondary mt-0.5">
+            {snap.sold.kg.toLocaleString()} kg sold · POS {fmtKsh(snap.posSales.amountKsh)} ({snap.posSales.count})
+          </p>
         </div>
         <div className="glass-strong rounded-2xl p-5">
           <p className="text-[11px] uppercase tracking-wider text-muted">Average Weight</p>
@@ -309,16 +329,24 @@ export default function AdminStockPage() {
                     <option value="">Outlet *</option>
                     {snap.outlets.map(o => <option key={o.id} value={o.name}>{o.name}</option>)}
                   </select>
+                  <select className="input-glass" value={distSource} onChange={e => setDistSource(e.target.value)}>
+                    <option value="">Source cage/pond (auto - largest stock)</option>
+                    {farmSourceOptions.map(s => (
+                      <option key={s.id} value={s.id}>
+                        from {s.label} ({s.farmKg} kg / {s.farmPieces.toLocaleString()} pcs on farm){s.name ? ` - ${s.name}` : ''}
+                      </option>
+                    ))}
+                  </select>
                   <input type="number" min={0} className="input-glass" placeholder="Pieces"
                     value={dPieces} onChange={e => setDPieces(e.target.value)} />
                   <input type="number" min={0} step="0.1" className="input-glass" placeholder="Weight (kg)"
                     value={dKg} onChange={e => setDKg(e.target.value)} />
-                  <input className="input-glass" placeholder="Note (optional)"
+                  <input className="input-glass md:col-span-2" placeholder="Note (optional)"
                     value={dNote} onChange={e => setDNote(e.target.value)} />
                 </div>
                 <p className="text-xs text-muted">
                   Fill in pieces or kg - whichever you didn&apos;t enter is derived from the {snap.avgWeightKg || 'current'} kg average.
-                  Farm stock: {snap.farm.pieces} pcs / {snap.farm.kg} kg.
+                  Farm stock: {snap.farm.pieces} pcs / {snap.farm.kg} kg. If no source is picked, the cage/pond with the most stock sends the fish.
                 </p>
                 <button onClick={submitDistribute} disabled={saving} className="btn-primary">
                   {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUpCircle className="w-4 h-4" />} Send to Outlet
@@ -329,13 +357,24 @@ export default function AdminStockPage() {
             {tab === 'sale' && (
               <div className="space-y-3">
                 <div className="grid md:grid-cols-2 gap-3">
-                  <select className="input-glass" value={saleOutlet} onChange={e => setSaleOutlet(e.target.value)}>
+                  <select className="input-glass" value={saleOutlet} onChange={e => { setSaleOutlet(e.target.value); setSaleSource(''); }}>
                     <option value="">Outlet *</option>
                     {snap.outlets.map(o => (
                       <option key={o.id} value={o.name}>
                         {o.name} ({o.pieces} pcs / {o.kg} kg){o.isLow ? ' - LOW' : ''}
                       </option>
                     ))}
+                  </select>
+                  <select className="input-glass" value={saleSource} onChange={e => setSaleSource(e.target.value)} disabled={!saleOutlet}>
+                    <option value="">Source cage/pond (auto - largest stock)</option>
+                    {outletSourceOptions.map(s => {
+                      const avail = s.outlets.find(x => x.outletId === saleOutletObj?.id)?.availableKg ?? 0;
+                      return (
+                        <option key={s.id} value={s.id}>
+                          from {s.label} ({avail} kg at {saleOutlet})
+                        </option>
+                      );
+                    })}
                   </select>
                   <select className="input-glass" value={sChannel} onChange={e => setSChannel(e.target.value)}>
                     {CHANNELS.map(c => <option key={c} value={c}>{c}</option>)}
@@ -349,7 +388,9 @@ export default function AdminStockPage() {
                 </div>
                 <p className="text-xs text-muted">
                   Outlets sell per kg - pieces sold are estimated from the {snap.avgWeightKg || 'current'} kg average piece weight. Stock can&apos;t go negative at the outlet.
-                  For counter sales that should also deduct product stock, use the <a href="/admin/pos" className="text-[var(--accent)] hover:underline">Point of Sale</a>.
+                  {pickedSaleSource && <> Max from {pickedSaleSource.label}: {pickedSaleSourceKg} kg.</>}
+                  {' '}Counter sales also record which cage/pond the fish came from.
+                  For sales paid at the till, use the <a href="/admin/pos" className="text-[var(--accent)] hover:underline">Point of Sale</a>.
                 </p>
                 <button onClick={submitSale} disabled={saving} className="btn-primary">
                   {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Store className="w-4 h-4" />} Record Sale
@@ -400,6 +441,11 @@ export default function AdminStockPage() {
                       <p className="text-[11px] text-muted">
                         received {o.distributedPieces} pcs / {o.distributedKg} kg · sold {o.soldPieces} pcs / {o.soldKg} kg · {fmtKsh(o.revenueKsh)} ({o.salesCount} sale{o.salesCount === 1 ? '' : 's'})
                       </p>
+                      {o.posSalesCount > 0 && (
+                        <p className="text-[11px] text-muted">
+                          POS: {o.posSoldKg} kg · {fmtKsh(o.posRevenueKsh)} ({o.posSalesCount} sale{o.posSalesCount === 1 ? '' : 's'})
+                        </p>
+                      )}
                       <p className="text-[11px] text-muted">
                         low-stock alert at {o.lowStockPieces} pcs / {o.lowStockKg} kg
                       </p>

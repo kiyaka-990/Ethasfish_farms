@@ -19,15 +19,24 @@ interface Variant {
 }
 interface Product { id: string; name: string; type: string; imageUrl?: string | null; active: boolean; variants: Variant[]; }
 interface PosLocation { key: string; name: string; kind: 'farm' | 'outlet'; subtitle: string; paybill: string | null; }
+interface PosFreshSource { id: string; label: string; name?: string | null; availableKg: number; }
+interface TodaySales { total: number; count: number; cash: number; mpesa: number; credit: number; }
 interface CartLine {
+  key: string;            // variantId for unit sales; variantId::sourceUnitId for whole tilapia
   variantId: string; productId: string; productName: string; productType: string;
   variantLabel: string; unitPrice: number;
   quantity: number;       // whole units (non-weighed products)
   weightKg?: number;      // kg sold (whole tilapia - priced per kg)
   amountKsh?: number;     // exact amount the customer pays for the weighed line
+  sourceUnitId?: string;  // cage/pond the whole tilapia came from
+  sourceLabel?: string;
   lineTotal: number; maxStock: number;
 }
-interface WeighDraft { product: Product; variant: Variant; amount: string; kg: string; lastEdited: 'amount' | 'kg'; }
+interface WeighDraft {
+  product: Product; variant: Variant; amount: string; kg: string; lastEdited: 'amount' | 'kg';
+  sourceUnitId: string;
+  editingKey?: string;    // existing cart line being edited
+}
 
 const LOCATION_STORAGE_KEY = 'ethasfish.pos.location';
 const CASH_NOTES = [1000, 500, 200, 100, 50, 20, 10, 5, 1];
@@ -50,6 +59,8 @@ function changeBreakdown(amount: number): string {
 export default function PosClient() {
   const [products, setProducts] = useState<Product[]>([]);
   const [locations, setLocations] = useState<PosLocation[]>([]);
+  const [freshSources, setFreshSources] = useState<PosFreshSource[]>([]);
+  const [todaySales, setTodaySales] = useState<TodaySales | null>(null);
   const [location, setLocation] = useState<PosLocation | null>(null);
   const [role, setRole] = useState('');
   const [loading, setLoading] = useState(true);
@@ -81,8 +92,11 @@ export default function PosClient() {
 
   function applyData(data: any, repriceCart: boolean) {
     const nextProducts: Product[] = data.products || [];
+    const nextSources: PosFreshSource[] = data.freshSources || [];
     setProducts(nextProducts);
     setLocations(data.locations || []);
+    setFreshSources(nextSources);
+    setTodaySales(data.todaySales || null);
     if (data.location) setLocation(data.location);
     setVatRate(data.vatRate || 0);
     if (data.role) setRole(data.role);
@@ -97,26 +111,32 @@ export default function PosClient() {
           }
           if (!found || !foundProduct || found.priceKsh <= 0) return null;
           const price = found.priceKsh;
-          const stock = Math.max(0, found.stock);
           if (foundProduct.type === 'whole') {
-            // Weighed lines keep the amount the customer pays; the kg is
-            // re-derived at the new till's price per kg and capped to stock.
+            // Weighed lines keep the amount the customer pays; the source is
+            // kept when it has stock at the new selling point, otherwise the
+            // largest available source is picked. Kg is re-derived at the
+            // new till's price per kg and capped to that source's stock.
+            const chosen = nextSources.find(s => s.id === l.sourceUnitId && s.availableKg > 0) || nextSources[0];
+            if (!chosen || chosen.availableKg <= 0) return null;
+            const stock = Math.max(0, chosen.availableKg);
             let amount = l.amountKsh ?? Math.round((l.weightKg ?? 0) * price);
-            if (stock <= 0 || amount <= 0) return null;
+            if (amount <= 0) return null;
             const maxAmount = Math.floor(stock * price);
             if (amount > maxAmount) amount = maxAmount;
             if (amount <= 0) return null;
             const kg = kgForAmount(amount, price);
             return {
-              ...l, productType: foundProduct.type, unitPrice: price, quantity: 1,
+              ...l, key: `${found.id}::${chosen.id}`, sourceUnitId: chosen.id, sourceLabel: chosen.label,
+              productType: foundProduct.type, unitPrice: price, quantity: 1,
               weightKg: kg, amountKsh: amount, maxStock: stock, lineTotal: amount,
               variantLabel: `${formatKg(kg)} kg @ ${fmtKsh(price)}/kg`
             } as CartLine;
           }
+          const stock = Math.max(0, found.stock);
           const quantity = Math.min(l.quantity, Math.floor(stock));
           if (quantity <= 0) return null;
           return {
-            ...l, productType: foundProduct.type, unitPrice: price, quantity,
+            ...l, key: found.id, productType: foundProduct.type, unitPrice: price, quantity,
             maxStock: stock, lineTotal: price * quantity
           } as CartLine;
         })
@@ -204,42 +224,50 @@ export default function PosClient() {
     return [...set].sort((a, b) => a - b).slice(0, 3);
   }, [total]);
 
-  // Live preview of the weigh-by-amount modal.
+  // Live preview of the weigh-by-amount modal (limited to the picked cage/pond).
+  const wdSource = weighDraft ? freshSources.find(s => s.id === weighDraft.sourceUnitId) ?? null : null;
+  const wdAvailable = wdSource?.availableKg ?? 0;
   const wdAmount = weighDraft ? Number(weighDraft.amount) : 0;
   const wdKg = weighDraft ? kgForAmount(Math.round(wdAmount), weighDraft.variant.priceKsh) : 0;
-  const wdMaxAmount = weighDraft ? Math.floor(weighDraft.variant.stock * weighDraft.variant.priceKsh) : 0;
+  const wdMaxAmount = weighDraft ? Math.floor(wdAvailable * weighDraft.variant.priceKsh) : 0;
   const wdAmountValid = !!weighDraft && weighDraft.amount.trim() !== '' && Number.isInteger(wdAmount) && wdAmount > 0;
-  const wdKgValid = wdAmountValid && wdKg > 0 && wdKg <= weighDraft!.variant.stock + 1e-9;
-  const wdError = weighDraft && weighDraft.amount.trim() !== '' && !wdAmountValid
-    ? 'Enter a whole-shilling amount'
-    : (typeof wdKg === 'number' && wdAmountValid && wdKg > weighDraft!.variant.stock + 1e-9
-      ? `Only ${formatKg(weighDraft!.variant.stock)} kg left in stock (max ${fmtKsh(wdMaxAmount)})`
-      : null);
+  const wdKgValid = wdAmountValid && wdKg > 0 && !!wdSource && wdKg <= wdAvailable + 1e-9;
+  const wdError = !weighDraft
+    ? null
+    : !wdSource
+      ? 'Pick the cage or pond the fish came from'
+      : weighDraft.amount.trim() !== '' && !wdAmountValid
+        ? 'Enter a whole-shilling amount'
+        : (wdAmountValid && wdKg > wdAvailable + 1e-9
+          ? `Only ${formatKg(wdAvailable)} kg left in ${wdSource.label} at this selling point (max ${fmtKsh(wdMaxAmount)})`
+          : null);
 
   function addToCart(product: Product, variant: Variant) {
     if (variant.stock <= 0) return toast.error('Out of stock');
     if (product.type === 'whole') {
-      // Whole tilapia is sold by weight: open the amount/kg editor.
-      const existing = cart.find(l => l.variantId === variant.id && l.weightKg != null);
-      const maxAmount = Math.floor(variant.stock * variant.priceKsh);
-      const defaultAmount = existing?.amountKsh ?? Math.min(variant.priceKsh, maxAmount);
+      // Whole tilapia is sold by weight and must come from a cage/pond with stock.
+      const firstSource = freshSources.find(s => s.availableKg > 0);
+      if (!firstSource) return toast.error('No fresh whole tilapia in stock at this selling point');
+      const maxAmount = Math.floor(firstSource.availableKg * variant.priceKsh);
+      const defaultAmount = Math.min(variant.priceKsh, maxAmount);
       if (defaultAmount <= 0) return toast.error('Out of stock');
       setWeighDraft({
         product, variant,
         amount: String(defaultAmount),
         kg: formatKg(kgForAmount(defaultAmount, variant.priceKsh)),
-        lastEdited: 'amount'
+        lastEdited: 'amount',
+        sourceUnitId: firstSource.id
       });
       return;
     }
     setCart(prev => {
-      const existing = prev.find(l => l.variantId === variant.id);
+      const existing = prev.find(l => l.key === variant.id);
       if (existing) {
         if (existing.quantity >= variant.stock) { toast.error('No more stock available'); return prev; }
-        return prev.map(l => l.variantId === variant.id ? { ...l, quantity: l.quantity + 1, lineTotal: l.unitPrice * (l.quantity + 1) } : l);
+        return prev.map(l => l.key === variant.id ? { ...l, quantity: l.quantity + 1, lineTotal: l.unitPrice * (l.quantity + 1) } : l);
       }
       return [...prev, {
-        variantId: variant.id, productId: product.id, productName: product.name, productType: product.type,
+        key: variant.id, variantId: variant.id, productId: product.id, productName: product.name, productType: product.type,
         variantLabel: `${variant.label} (${variant.weight})`, unitPrice: variant.priceKsh,
         quantity: 1, lineTotal: variant.priceKsh, maxStock: variant.stock
       }];
@@ -251,11 +279,16 @@ export default function PosClient() {
       const v = p.variants.find(x => x.id === line.variantId);
       if (!v) continue;
       const amount = line.amountKsh ?? Math.round((line.weightKg ?? 0) * v.priceKsh);
+      const sourceId = (line.sourceUnitId && freshSources.some(s => s.id === line.sourceUnitId && s.availableKg > 0))
+        ? line.sourceUnitId
+        : (freshSources.find(s => s.availableKg > 0)?.id || '');
       setWeighDraft({
         product: p, variant: v,
         amount: String(amount),
         kg: formatKg(kgForAmount(amount, v.priceKsh)),
-        lastEdited: 'amount'
+        lastEdited: 'amount',
+        sourceUnitId: sourceId,
+        editingKey: line.key
       });
       return;
     }
@@ -284,12 +317,15 @@ export default function PosClient() {
     const price = weighDraft.variant.priceKsh;
     const amount = Number(weighDraft.amount);
     if (!Number.isInteger(amount) || amount <= 0) return toast.error('Enter the whole-shilling amount the customer is paying');
+    const source = freshSources.find(s => s.id === weighDraft.sourceUnitId);
+    if (!source) return toast.error('Pick the cage or pond the fish came from');
     const kg = kgForAmount(amount, price);
     if (kg <= 0) return toast.error('Enter a valid amount');
-    if (kg > weighDraft.variant.stock + 1e-9) {
-      return toast.error(`Only ${formatKg(weighDraft.variant.stock)} kg left in stock`);
+    if (kg > source.availableKg + 1e-9) {
+      return toast.error(`Only ${formatKg(source.availableKg)} kg left in ${source.label}`);
     }
     const line: CartLine = {
+      key: `${weighDraft.variant.id}::${source.id}`,
       variantId: weighDraft.variant.id,
       productId: weighDraft.product.id,
       productName: weighDraft.product.name,
@@ -299,17 +335,22 @@ export default function PosClient() {
       quantity: 1,
       weightKg: kg,
       amountKsh: amount,
+      sourceUnitId: source.id,
+      sourceLabel: source.label,
       lineTotal: amount,
-      maxStock: weighDraft.variant.stock
+      maxStock: source.availableKg
     };
-    setCart(prev => [...prev.filter(l => l.variantId !== line.variantId), line]);
+    setCart(prev => [
+      ...prev.filter(l => l.key !== line.key && l.key !== weighDraft.editingKey),
+      line
+    ]);
     setWeighDraft(null);
   }
 
-  function changeQty(variantId: string, delta: number) {
+  function changeQty(lineKey: string, delta: number) {
     setCart(prev => prev
       .map(l => {
-        if (l.variantId !== variantId) return l;
+        if (l.key !== lineKey) return l;
         const q = l.quantity + delta;
         if (q > l.maxStock) { toast.error('No more stock available'); return l; }
         return { ...l, quantity: q };
@@ -317,8 +358,8 @@ export default function PosClient() {
       .filter(l => l.quantity > 0));
   }
 
-  function removeLine(variantId: string) {
-    setCart(prev => prev.filter(l => l.variantId !== variantId));
+  function removeLine(lineKey: string) {
+    setCart(prev => prev.filter(l => l.key !== lineKey));
   }
 
   function chooseMethod(next: 'cash' | 'mpesa' | 'credit') {
@@ -376,7 +417,7 @@ export default function PosClient() {
         body: JSON.stringify({
           locationKey: location.key,
           items: cart.map(l => l.weightKg != null
-            ? { variantId: l.variantId, amountKsh: l.amountKsh, weightKg: l.weightKg }
+            ? { variantId: l.variantId, amountKsh: l.amountKsh, weightKg: l.weightKg, sourceUnitId: l.sourceUnitId }
             : { variantId: l.variantId, quantity: l.quantity }),
           paymentMethod: method,
           cashReceived: method === 'cash' ? Number(cashReceived) : undefined,
@@ -525,6 +566,20 @@ export default function PosClient() {
             <span className="whitespace-nowrap">M-Pesa Paybill: <strong className="font-mono text-secondary">{location.paybill || 'not set'}</strong>.</span>
           </p>
         )}
+        {location && todaySales && (
+          <div className="rounded-xl border border-[var(--border-color)] bg-[var(--surface)] px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span className="text-[11px] uppercase tracking-wider text-muted flex items-center gap-1.5">
+              <ReceiptText className="w-3.5 h-3.5 text-[var(--accent)]" /> Today&apos;s sales · {location.name}
+            </span>
+            <span className="font-display font-bold text-lg text-primary leading-none">{fmtKsh(todaySales.total)}</span>
+            <span className="text-[11px] text-muted">{todaySales.count} sale{todaySales.count === 1 ? '' : 's'}</span>
+            {todaySales.total > 0 && (
+              <span className="text-[11px] text-secondary">
+                Cash {fmtKsh(todaySales.cash)} · M-Pesa {fmtKsh(todaySales.mpesa)}{todaySales.credit > 0 ? ` · Credit ${fmtKsh(todaySales.credit)}` : ''}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6 items-start">
@@ -567,29 +622,34 @@ export default function PosClient() {
           ) : (
             <div className="space-y-3 mb-4 max-h-[42vh] overflow-y-auto">
               {cart.map(l => l.weightKg != null ? (
-                <div key={l.variantId} className="flex items-start gap-2">
+                <div key={l.key} className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-primary truncate">{l.productName}</p>
                     <p className="text-[11px] text-muted">
                       {formatKg(l.weightKg)} kg × {fmtKsh(l.unitPrice)}/kg = {fmtKsh(l.lineTotal)}
                     </p>
+                    {l.sourceLabel && (
+                      <span className="inline-flex items-center gap-1 mt-1 text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--accent)]/10 text-[var(--accent)] font-medium">
+                        <Fish className="w-2.5 h-2.5" /> from {l.sourceLabel}
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button onClick={() => openWeighEditor(l)} title="Edit weight / amount" className="w-6 h-6 rounded-md border border-[var(--border-color)] flex items-center justify-center hover:bg-[var(--surface)]"><Pencil className="w-3 h-3" /></button>
-                    <button onClick={() => removeLine(l.variantId)} title="Remove" className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => removeLine(l.key)} title="Remove" className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
                   </div>
                 </div>
               ) : (
-                <div key={l.variantId} className="flex items-start gap-2">
+                <div key={l.key} className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-primary truncate">{l.productName}</p>
                     <p className="text-[11px] text-muted">{l.variantLabel} · {fmtKsh(l.unitPrice)}</p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button onClick={() => changeQty(l.variantId, -1)} className="w-6 h-6 rounded-md border border-[var(--border-color)] flex items-center justify-center hover:bg-[var(--surface)]"><Minus className="w-3 h-3" /></button>
+                    <button onClick={() => changeQty(l.key, -1)} className="w-6 h-6 rounded-md border border-[var(--border-color)] flex items-center justify-center hover:bg-[var(--surface)]"><Minus className="w-3 h-3" /></button>
                     <span className="text-sm text-primary w-5 text-center">{l.quantity}</span>
-                    <button onClick={() => changeQty(l.variantId, 1)} className="w-6 h-6 rounded-md border border-[var(--border-color)] flex items-center justify-center hover:bg-[var(--surface)]"><Plus className="w-3 h-3" /></button>
-                    <button onClick={() => removeLine(l.variantId)} className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => changeQty(l.key, 1)} className="w-6 h-6 rounded-md border border-[var(--border-color)] flex items-center justify-center hover:bg-[var(--surface)]"><Plus className="w-3 h-3" /></button>
+                    <button onClick={() => removeLine(l.key)} className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
                   </div>
                 </div>
               ))}
@@ -759,13 +819,33 @@ export default function PosClient() {
               <div>
                 <h3 className="font-display font-bold text-lg text-primary">Sell {weighDraft.product.name}</h3>
                 <p className="text-[11px] text-muted mt-0.5">
-                  {fmtKsh(weighDraft.variant.priceKsh)} per kg · {formatKg(weighDraft.variant.stock)} kg in stock
+                  {fmtKsh(weighDraft.variant.priceKsh)} per kg · {wdSource ? `${formatKg(wdAvailable)} kg left in ${wdSource.label}` : `${formatKg(weighDraft.variant.stock)} kg in stock`}
                 </p>
               </div>
               <button onClick={() => setWeighDraft(null)} className="text-muted hover:text-primary"><X className="w-5 h-5" /></button>
             </div>
 
             <div className="space-y-3 my-4">
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Cage / pond the fish came from *</label>
+                <select
+                  value={weighDraft.sourceUnitId}
+                  onChange={e => setWeighDraft(d => d ? { ...d, sourceUnitId: e.target.value } : d)}
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--background)] text-primary outline-none focus:border-[var(--accent)]"
+                >
+                  {freshSources.length === 0 && <option value="">No cage/pond stock at this selling point</option>}
+                  {freshSources.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.label} · {formatKg(s.availableKg)} kg available{s.name ? ` (${s.name})` : ''}
+                    </option>
+                  ))}
+                </select>
+                {wdSource && (
+                  <p className="text-[11px] text-muted mt-1">
+                    Max from {wdSource.label}: {formatKg(wdAvailable)} kg · up to {fmtKsh(Math.floor(wdAvailable * weighDraft.variant.priceKsh))} at {fmtKsh(weighDraft.variant.priceKsh)}/kg
+                  </p>
+                )}
+              </div>
               <div>
                 <label className="text-[10px] uppercase tracking-wider text-muted mb-1 block">Customer pays (KSh)</label>
                 <input

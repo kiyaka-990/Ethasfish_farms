@@ -7,18 +7,31 @@ import { buildReceiptText } from '@/lib/receipt';
 import { getTaxSettings, vatPortion } from '@/lib/settings';
 import {
   getPosCatalog,
+  getPosTodaySales,
   resolvePosLocation,
   effectivePosPrice,
   savePosPrices,
   type PosCatalog
 } from '@/lib/pos';
+import {
+  getFreshFishLedger,
+  freshSourceAvailableKg,
+  sourceLabel as unitSourceLabel
+} from '@/lib/stock';
 import { kgForAmount, amountForKg, roundKg, formatKg } from '@/lib/pos-pricing';
 
 export const dynamic = 'force-dynamic';
 
 // Whole tilapia lines carry the amount paid (amountKsh) or the weight in kg
-// (weightKg); every other product carries a whole-number quantity.
-interface CartItemInput { variantId: string; quantity?: number; weightKg?: number; amountKsh?: number; }
+// (weightKg) and the cage/pond they came from (sourceUnitId); every other
+// product carries a whole-number quantity.
+interface CartItemInput {
+  variantId: string;
+  quantity?: number;
+  weightKg?: number;
+  amountKsh?: number;
+  sourceUnitId?: string;
+}
 
 /** A business-rule failure inside a sale (e.g. stock ran out mid-transaction). */
 class SaleError extends Error {}
@@ -36,8 +49,11 @@ export async function GET(req: NextRequest) {
     } catch (e: any) {
       return NextResponse.json({ error: e.message || 'Selling point not found' }, { status: 400 });
     }
-    const { vatRate } = await getTaxSettings();
-    return NextResponse.json({ ...catalog, vatRate, role: staff.role });
+    const [taxSettings, todaySales] = await Promise.all([
+      getTaxSettings(),
+      getPosTodaySales(catalog.location.key)
+    ]);
+    return NextResponse.json({ ...catalog, vatRate: taxSettings.vatRate, role: staff.role, todaySales });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
   }
@@ -156,29 +172,43 @@ export async function POST(req: NextRequest) {
       if (!variantIds.includes(variantId)) variantIds.push(variantId);
     }
 
-    const [variants, overrides] = await Promise.all([
+    const sourceIds = [
+      ...new Set(
+        rawItems
+          .map((i) => (typeof i?.sourceUnitId === 'string' ? i.sourceUnitId.trim() : ''))
+          .filter(Boolean)
+      )
+    ];
+    const [variants, overrides, sourceUnits, ledger] = await Promise.all([
       prisma.productVariant.findMany({
         where: { id: { in: variantIds }, active: true },
         include: { product: true }
       }),
       prisma.posPrice.findMany({
         where: { locationKey: salesPoint.key, variantId: { in: variantIds } }
-      })
+      }),
+      prisma.productionUnit.findMany({ where: { id: { in: sourceIds } } }),
+      getFreshFishLedger()
     ]);
     if (variants.length !== variantIds.length) {
       return NextResponse.json({ error: 'Some items are unavailable' }, { status: 400 });
     }
     const overrideMap = new Map(overrides.map((o) => [o.variantId, o.priceKsh]));
     const variantById = new Map(variants.map((v) => [v.id, v]));
+    const sourceUnitById = new Map(sourceUnits.map((u) => [u.id, u]));
+    const freshSourceById = new Map(ledger.sources.map((s) => [s.id, s]));
 
     const MAX_SALE_KSH = 100_000_000;
     const MAX_WEIGHT_KG = 1_000_000;
 
     let subtotal = 0;
-    const requested = new Map<string, number>(); // variantId -> total units (or kg for whole tilapia)
+    const requested = new Map<string, number>(); // variantId -> total units (non-whole products)
+    const requestedSourceKg = new Map<string, number>(); // sourceUnitId -> total whole-tilapia kg
+    const sourceLabelById = new Map<string, string>();
     const orderItemData: {
       productId: string; variantId: string; productName: string; variantLabel: string;
       unitPrice: number; quantity: number; weightKg: number | null; lineTotal: number;
+      sourceUnitId: string | null; sourceLabel: string | null;
     }[] = [];
 
     for (const item of rawItems) {
@@ -231,8 +261,22 @@ export async function POST(req: NextRequest) {
         if (!(weightKg > 0)) {
           return NextResponse.json({ error: `Enter a valid amount paid for ${v.product.name}` }, { status: 400 });
         }
+        // Every weighed whole-tilapia line must say which cage/pond it came from.
+        const sourceId = typeof item.sourceUnitId === 'string' ? item.sourceUnitId.trim() : '';
+        if (!sourceId) {
+          return NextResponse.json({ error: `Pick the cage or pond the ${v.product.name} came from` }, { status: 400 });
+        }
+        const sourceUnit = sourceUnitById.get(sourceId);
+        if (!sourceUnit || (sourceUnit.type !== 'cage' && sourceUnit.type !== 'pond')) {
+          return NextResponse.json({ error: 'Pick an active cage or pond as the source of the whole tilapia' }, { status: 400 });
+        }
+        if (!sourceUnit.active) {
+          return NextResponse.json({ error: `${unitSourceLabel(sourceUnit.type, sourceUnit.number)} is inactive` }, { status: 400 });
+        }
+        const srcLabel = unitSourceLabel(sourceUnit.type, sourceUnit.number);
+        sourceLabelById.set(sourceUnit.id, srcLabel);
         subtotal += amountKsh;
-        requested.set(v.id, roundKg((requested.get(v.id) ?? 0) + weightKg));
+        requestedSourceKg.set(sourceUnit.id, roundKg((requestedSourceKg.get(sourceUnit.id) ?? 0) + weightKg));
         orderItemData.push({
           productId: v.productId,
           variantId: v.id,
@@ -241,7 +285,9 @@ export async function POST(req: NextRequest) {
           unitPrice,
           quantity: 1,
           weightKg,
-          lineTotal: amountKsh
+          lineTotal: amountKsh,
+          sourceUnitId: sourceUnit.id,
+          sourceLabel: srcLabel
         });
         continue;
       }
@@ -261,17 +307,31 @@ export async function POST(req: NextRequest) {
         unitPrice,
         quantity,
         weightKg: null,
-        lineTotal: line
+        lineTotal: line,
+        sourceUnitId: null,
+        sourceLabel: null
       });
     }
 
     // Stock check up front (the transaction re-checks under the write lock).
+    // Non-whole products use their own catalog stock.
     for (const [variantId, needed] of requested) {
       const v = variantById.get(variantId)!;
       if (v.stock + 1e-9 < needed) {
-        const isKg = v.product.type === 'whole';
-        const stockText = isKg ? `${formatKg(v.stock)} kg` : `${Math.floor(v.stock)} unit${Math.floor(v.stock) === 1 ? '' : 's'}`;
+        const stockText = `${Math.floor(v.stock)} unit${Math.floor(v.stock) === 1 ? '' : 's'}`;
         return NextResponse.json({ error: `Insufficient stock for ${v.product.name} ${v.label} — only ${stockText} left` }, { status: 400 });
+      }
+    }
+    // Whole tilapia draws from harvested cage/pond stock at this selling point.
+    for (const [sourceId, neededKg] of requestedSourceKg) {
+      const fs = freshSourceById.get(sourceId);
+      const avail = fs ? freshSourceAvailableKg(fs, resolvedLocation.outletId) : 0;
+      const label = sourceLabelById.get(sourceId) || fs?.label || 'that cage/pond';
+      if (neededKg > avail + 0.0005) {
+        const message = avail > 0
+          ? `Only ${formatKg(avail)} kg of whole tilapia is available from ${label} at ${salesPoint.name} (you entered ${formatKg(neededKg)} kg)`
+          : `No whole tilapia is available from ${label} at ${salesPoint.name}`;
+        return NextResponse.json({ error: message }, { status: 400 });
       }
     }
 
@@ -299,6 +359,28 @@ export async function POST(req: NextRequest) {
       : null;
 
     const order = await prisma.$transaction(async (tx) => {
+      // Re-check whole-tilapia source balances inside the transaction so two
+      // tills can never sell the same kilogram from the same cage/pond.
+      if (requestedSourceKg.size > 0) {
+        const txLedger = await getFreshFishLedger(tx);
+        const txSourceById = new Map(txLedger.sources.map((s) => [s.id, s]));
+        for (const [sourceId, neededKg] of requestedSourceKg) {
+          const fs = txSourceById.get(sourceId);
+          const avail = fs ? freshSourceAvailableKg(fs, resolvedLocation.outletId) : 0;
+          if (neededKg > avail + 0.0005) {
+            const label = sourceLabelById.get(sourceId) || fs?.label || 'that cage/pond';
+            throw new SaleError(`Only ${formatKg(Math.max(0, avail))} kg of whole tilapia is left in ${label} at ${salesPoint.name}`);
+          }
+        }
+      }
+      // Non-whole variants are re-read under the write lock.
+      for (const [variantId, needed] of requested) {
+        const v = variantById.get(variantId)!;
+        const fresh = await tx.productVariant.findUnique({ where: { id: variantId }, select: { stock: true } });
+        if (!fresh || fresh.stock + 1e-9 < needed) {
+          throw new SaleError(`Insufficient stock for ${v.product.name} ${v.label}`);
+        }
+      }
       const created = await tx.order.create({
         data: {
           orderNumber,
@@ -338,18 +420,12 @@ export async function POST(req: NextRequest) {
         },
         include: { items: true }
       });
-      // Deduct stock in the same transaction: kg (decimals) for whole tilapia,
-      // whole units for everything else. Re-read inside the transaction so two
-      // tills can never both sell the same last kilogram.
+      // Deduct catalog stock for non-whole products only. Whole tilapia stock
+      // is derived from harvests minus distributions and POS sales (the order
+      // items just written), so there is no separate counter to decrement.
       for (const [variantId, needed] of requested) {
-        const v = variantById.get(variantId)!;
         const fresh = await tx.productVariant.findUnique({ where: { id: variantId }, select: { stock: true } });
-        if (!fresh || fresh.stock + 1e-9 < needed) {
-          throw new SaleError(`Insufficient stock for ${v.product.name} ${v.label}`);
-        }
-        const remaining = v.product.type === 'whole'
-          ? Math.max(0, roundKg(fresh.stock - needed))
-          : Math.max(0, Math.round(fresh.stock - needed));
+        const remaining = Math.max(0, Math.round((fresh?.stock ?? 0) - needed));
         await tx.productVariant.update({ where: { id: variantId }, data: { stock: remaining } });
       }
       return created;
@@ -381,7 +457,8 @@ export async function POST(req: NextRequest) {
         lineTotal: i.lineTotal,
         weight: variants.find(v => v.id === i.variantId)?.weight,
         weightKg: i.weightKg,
-        unitPrice: i.unitPrice
+        unitPrice: i.unitPrice,
+        sourceLabel: i.sourceLabel
       })),
       subtotal: order.subtotal,
       deliveryFee: 0,

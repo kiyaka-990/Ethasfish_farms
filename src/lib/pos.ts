@@ -12,7 +12,13 @@
 //   3. The catalog price (farm-gate price, KSh 380/kg for whole tilapia)
 import { prisma } from './prisma';
 import { logActivity } from './audit';
-import { ensureDefaultOutlets, type StockActor } from './stock';
+import {
+  ensureDefaultOutlets,
+  getFreshFishLedger,
+  freshSourceAvailableKg,
+  startOfTodayEAT,
+  type StockActor
+} from './stock';
 import { getTaxSettings } from './settings';
 import { farmPaybillFromSettings, normalizePaybill } from './paybill';
 import { FARM_WHOLE_PRICE, OUTLET_WHOLE_PRICE } from './pos-pricing';
@@ -55,10 +61,28 @@ export interface PosProduct {
   variants: PosVariant[];
 }
 
+/** A cage/pond that has whole tilapia available at the selected selling point. */
+export interface PosFreshSource {
+  id: string;
+  label: string;
+  name: string | null;
+  availableKg: number;
+}
+
+export interface PosTodaySales {
+  total: number;
+  count: number;
+  cash: number;
+  mpesa: number;
+  credit: number;
+}
+
 export interface PosCatalog {
   location: PosLocation;
   locations: PosLocation[];
   products: PosProduct[];
+  /** Cage/pond sources for whole-tilapia sales, largest availability first. */
+  freshSources: PosFreshSource[];
 }
 
 function farmLocation(paybill: string): PosLocation {
@@ -125,7 +149,7 @@ export async function resolvePosLocation(key?: string | null): Promise<{ locatio
 export async function getPosCatalog(locationKey?: string | null): Promise<PosCatalog> {
   const resolved = await resolvePosLocation(locationKey);
   if (!resolved) throw new Error('Selling point not found. Pick the farm or an active outlet.');
-  const [locations, products, overrides] = await Promise.all([
+  const [locations, products, overrides, ledger] = await Promise.all([
     getPosLocations(),
     prisma.product.findMany({
       where: { active: true },
@@ -134,9 +158,25 @@ export async function getPosCatalog(locationKey?: string | null): Promise<PosCat
         variants: { where: { active: true }, orderBy: { sortOrder: 'asc' } }
       }
     }),
-    prisma.posPrice.findMany({ where: { locationKey: resolved.location.key } })
+    prisma.posPrice.findMany({ where: { locationKey: resolved.location.key } }),
+    getFreshFishLedger()
   ]);
   const overrideMap = new Map(overrides.map((o) => [o.variantId, o.priceKsh]));
+  const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+  // Whole tilapia availability comes from harvested cage/pond stock at this
+  // selling point - never from the separate catalog variant counter.
+  const freshSources: PosFreshSource[] = ledger.sources
+    .filter((s) => s.active)
+    .map((s) => ({
+      id: s.id,
+      label: s.label,
+      name: s.name,
+      availableKg: round3(Math.max(0, freshSourceAvailableKg(s, resolved.outletId)))
+    }))
+    .filter((s) => s.availableKg > 0)
+    .sort((a, b) => b.availableKg - a.availableKg || a.label.localeCompare(b.label, undefined, { numeric: true }));
+  const totalFreshKg = round3(freshSources.reduce((n, s) => n + s.availableKg, 0));
 
   const mappedProducts: PosProduct[] = products.map((p) => ({
     id: p.id,
@@ -159,7 +199,7 @@ export async function getPosCatalog(locationKey?: string | null): Promise<PosCat
       ),
       basePriceKsh: v.priceKsh,
       isOverride: overrideMap.has(v.id),
-      stock: v.stock,
+      stock: p.type === 'whole' ? totalFreshKg : v.stock,
       active: v.active,
       sortOrder: v.sortOrder
     }))
@@ -168,8 +208,31 @@ export async function getPosCatalog(locationKey?: string | null): Promise<PosCat
   return {
     location: resolved.location,
     locations,
-    products: mappedProducts
+    products: mappedProducts,
+    freshSources
   };
+}
+
+/** Today's (EAT) POS takings at one selling point, excluding cancelled orders. */
+export async function getPosTodaySales(locationKey: string): Promise<PosTodaySales> {
+  const rows = await prisma.order.findMany({
+    where: {
+      channel: 'pos',
+      status: { not: 'cancelled' },
+      salesPoint: locationKey,
+      createdAt: { gte: startOfTodayEAT() }
+    },
+    select: { total: true, paymentMethod: true }
+  });
+  const out: PosTodaySales = { total: 0, count: 0, cash: 0, mpesa: 0, credit: 0 };
+  for (const r of rows) {
+    out.total += r.total;
+    out.count += 1;
+    if (r.paymentMethod === 'cash') out.cash += r.total;
+    else if (r.paymentMethod === 'mpesa') out.mpesa += r.total;
+    else if (r.paymentMethod === 'credit') out.credit += r.total;
+  }
+  return out;
 }
 
 /** Admin-only: save price overrides for every variant at one selling point. */

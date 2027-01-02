@@ -89,7 +89,7 @@ export default async function ReceiptPage({ searchParams }: { searchParams: Prom
               {order.items.map((it: any) => (
                 <div key={it.id} className="text-primary">
                   {it.weightKg != null
-                    ? `${it.productName} - ${it.variantLabel} = ${fmtKsh(it.lineTotal)}`
+                    ? `${it.productName}${it.sourceLabel ? ` (from ${it.sourceLabel})` : ''} - ${it.variantLabel} = ${fmtKsh(it.lineTotal)}`
                     : `${it.variantLabel} (${it.productName}) × ${it.quantity} - ${fmtKsh(it.lineTotal)}`}
                 </div>
               ))}

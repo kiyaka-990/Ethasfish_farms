@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { getStaffSession } from '@/lib/identity';
 import { prisma } from '@/lib/prisma';
-import { getStockSnapshot } from '@/lib/stock';
+import { getStockSnapshot, startOfTodayEAT } from '@/lib/stock';
 import { fmtKsh } from '@/lib/utils';
 import FarmStockDashboard from '@/components/admin/FarmStockDashboard';
 import {
@@ -19,17 +19,29 @@ export default async function AdminHomePage() {
 
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const startOfToday = startOfTodayEAT();
   const DAY = 86400000;
 
-  const [totalOrders, pendingOrders, monthRev, totalRev, recentOrders, productCount, snap] = await Promise.all([
+  const [totalOrders, pendingOrders, monthRev, totalRev, recentOrders, productCount, snap, todayOrders] = await Promise.all([
     prisma.order.count(),
     prisma.order.count({ where: { status: 'pending' } }),
     prisma.order.aggregate({ where: { createdAt: { gte: startOfMonth }, paymentStatus: 'paid' }, _sum: { total: true } }),
     prisma.order.aggregate({ where: { paymentStatus: 'paid' }, _sum: { total: true } }),
     prisma.order.findMany({ orderBy: { createdAt: 'desc' }, take: 8, include: { items: true } }),
     prisma.product.count({ where: { active: true } }),
-    getStockSnapshot()
+    getStockSnapshot(),
+    // Today's sales (EAT calendar day): every non-cancelled order, POS and online.
+    prisma.order.findMany({
+      where: { createdAt: { gte: startOfToday }, status: { not: 'cancelled' } },
+      select: { total: true, channel: true }
+    })
   ]);
+
+  const todayTotal = todayOrders.reduce((s, o) => s + o.total, 0);
+  const todayPos = todayOrders.filter((o) => o.channel === 'pos');
+  const todayOnline = todayOrders.filter((o) => o.channel !== 'pos');
+  const todayPosTotal = todayPos.reduce((s, o) => s + o.total, 0);
+  const todayOnlineTotal = todayOnline.reduce((s, o) => s + o.total, 0);
 
   const units = snap.units || [];
   const activeCages = units.filter((u) => u.type === 'cage' && u.active).length;
@@ -113,6 +125,38 @@ export default async function AdminHomePage() {
             <ShoppingBag className="w-3.5 h-3.5" /> Open Point of Sale
           </Link>
         </div>
+      </div>
+
+      {/* Today's total sales - all non-cancelled orders since midnight EAT */}
+      <div className="glass-strong rounded-2xl p-4 sm:p-5 border-l-4 border-l-[var(--accent)]">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[var(--accent-light)]/25 to-[var(--accent)]/10 flex items-center justify-center">
+              <Receipt className="w-5 h-5 text-[var(--accent)]" />
+            </div>
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-muted">Total Sales Today (EAT)</p>
+              <p className="font-display text-2xl font-bold text-primary leading-tight">{fmtKsh(todayTotal)}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] text-secondary">
+              {todayOrders.length} sale{todayOrders.length === 1 ? '' : 's'} today
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-[var(--accent)]/10 text-[var(--accent)] font-medium">
+              POS: {fmtKsh(todayPosTotal)} · {todayPos.length} sale{todayPos.length === 1 ? '' : 's'}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] text-secondary">
+              Online: {fmtKsh(todayOnlineTotal)} · {todayOnline.length} order{todayOnline.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          <Link href="/admin/orders" className="text-xs text-[var(--accent)] inline-flex items-center gap-1 ml-auto">
+            View orders <ArrowRight className="w-3 h-3" />
+          </Link>
+        </div>
+        <p className="text-[10.5px] text-muted mt-2">
+          Counts all non-cancelled orders placed since midnight East Africa Time ({startOfToday.toLocaleString('en-KE', { timeZone: 'Africa/Nairobi', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}).
+        </p>
       </div>
 
       {snap.lowStock.count > 0 && (

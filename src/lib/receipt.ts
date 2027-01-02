@@ -17,6 +17,7 @@ interface ReceiptPayload {
     weight?: string;
     weightKg?: number | null;  // weighed POS line (whole tilapia)
     unitPrice?: number;        // price per kg for weighed lines
+    sourceLabel?: string | null; // cage/pond the whole tilapia came from
   }>;
   subtotal: number;
   deliveryFee: number;
@@ -37,7 +38,8 @@ interface ReceiptPayload {
 function receiptItemText(i: ReceiptPayload['items'][number]): string {
   if (typeof i.weightKg === 'number' && i.weightKg > 0) {
     const rate = i.unitPrice ? ` @ ${fmtKsh(i.unitPrice)}/kg` : '';
-    return `${i.productName} - ${formatKg(i.weightKg)} kg${rate} - ${fmtKsh(i.lineTotal)}`;
+    const source = i.sourceLabel ? ` (from ${i.sourceLabel})` : '';
+    return `${i.productName}${source} - ${formatKg(i.weightKg)} kg${rate} - ${fmtKsh(i.lineTotal)}`;
   }
   return `${i.variantLabel} (${i.weight || ''}) × ${i.quantity} - ${fmtKsh(i.lineTotal)}`;
 }
@@ -157,7 +159,7 @@ export async function sendEmailReceipt(p: ReceiptPayload, email: string): Promis
           </table>
           <hr style="border:none;border-top:1px solid #d4ede4;margin:16px 0;">
           <h3 style="margin:0 0 8px;font-size:14px;color:#5B7190;text-transform:uppercase;letter-spacing:1px;">Items</h3>
-          ${p.items.map(i => `<div style="display:flex;justify-content:space-between;padding:6px 0;font-size:14px;"><span>${typeof i.weightKg === 'number' && i.weightKg > 0 ? `${i.productName} - ${formatKg(i.weightKg)} kg${i.unitPrice ? ` @ ${fmtKsh(i.unitPrice)}/kg` : ''}` : `${i.variantLabel} × ${i.quantity}`}</span><strong>${fmtKsh(i.lineTotal)}</strong></div>`).join('')}
+          ${p.items.map(i => `<div style="display:flex;justify-content:space-between;padding:6px 0;font-size:14px;"><span>${typeof i.weightKg === 'number' && i.weightKg > 0 ? `${i.productName}${i.sourceLabel ? ` (from ${i.sourceLabel})` : ''} - ${formatKg(i.weightKg)} kg${i.unitPrice ? ` @ ${fmtKsh(i.unitPrice)}/kg` : ''}` : `${i.variantLabel} × ${i.quantity}`}</span><strong>${fmtKsh(i.lineTotal)}</strong></div>`).join('')}
           ${p.cashReceived != null ? `<div style="display:flex;justify-content:space-between;font-size:14px;color:#5B7190;"><span>Cash received</span><span>${fmtKsh(p.cashReceived)}</span></div>` : ''}
           ${p.changeDue != null ? `<div style="display:flex;justify-content:space-between;font-size:14px;color:#5B7190;"><span>Change given</span><span>${fmtKsh(p.changeDue)}</span></div>` : ''}
           <hr style="border:none;border-top:1px solid #d4ede4;margin:16px 0;">
