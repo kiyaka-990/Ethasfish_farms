@@ -33,7 +33,8 @@ const EMPTY: StockView = {
   outlets: [],
   lowStock: { count: 0, outlets: [] },
   units: [],
-  harvests: []
+  harvests: [],
+  distributions: []
 };
 
 const TZ = 'Africa/Nairobi';

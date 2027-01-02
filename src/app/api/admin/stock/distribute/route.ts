@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff, identityErrorStatus } from '@/lib/identity';
-import { recordDistribution } from '@/lib/stock';
+import { requireStaff, requireAdmin, identityErrorStatus } from '@/lib/identity';
+import { deleteDistribution, recordDistribution } from '@/lib/stock';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +22,23 @@ export async function POST(req: NextRequest) {
     );
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
     return NextResponse.json({ distribution: result.record });
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
+  }
+}
+
+// Remove a mistaken send-out (admin only) and return that stock to the farm.
+export async function DELETE(req: NextRequest) {
+  try {
+    const staff = await requireAdmin();
+    let id = req.nextUrl.searchParams.get('id') || '';
+    if (!id) {
+      const body = await req.json().catch(() => null);
+      id = body?.id || '';
+    }
+    const result = await deleteDistribution(id, { type: 'staff', id: staff.clerkUserId, name: staff.name });
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    return NextResponse.json({ deleted: result.record });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: identityErrorStatus(e) });
   }

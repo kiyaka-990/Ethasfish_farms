@@ -114,6 +114,20 @@ export interface HarvestRecord {
   createdAt: string;
 }
 
+export interface DistributionRecord {
+  id: string;
+  outletId: string;
+  outletName: string;
+  sourceUnitId: string | null;
+  sourceLabel: string | null;
+  pieces: number;
+  weightKg: number;
+  estimated: boolean;
+  note: string | null;
+  recordedBy: string | null;
+  createdAt: string;
+}
+
 export interface SourceStock {
   sourceType: SourceType;
   sourceNumber: string;
@@ -217,6 +231,8 @@ export interface StockSnapshot {
   units: UnitStock[];
   /** Most recent harvests (pieces counted per unit). */
   harvests: HarvestRecord[];
+  /** Most recent send-outs to outlets, newest first. */
+  distributions: DistributionRecord[];
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -407,6 +423,27 @@ export async function listHarvests(limit = 100): Promise<HarvestRecord[]> {
     include: { unit: { select: { name: true } } }
   });
   return rows.map(toHarvestRecord);
+}
+
+export async function listDistributions(limit = 30): Promise<DistributionRecord[]> {
+  const rows = await prisma.stockDistribution.findMany({
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: Math.min(Math.max(limit, 1), 200),
+    include: { outlet: { select: { name: true } } }
+  });
+  return rows.map((d) => ({
+    id: d.id,
+    outletId: d.outletId,
+    outletName: d.outlet?.name ?? d.outletId,
+    sourceUnitId: d.sourceUnitId,
+    sourceLabel: d.sourceLabel,
+    pieces: d.pieces,
+    weightKg: r3(d.weightKg),
+    estimated: d.estimated,
+    note: d.note,
+    recordedBy: d.recordedBy,
+    createdAt: d.createdAt.toISOString()
+  }));
 }
 
 export async function listUnits(): Promise<UnitStock[]> {
@@ -724,7 +761,7 @@ export async function getFreshFishLedger(client: DbClient = prisma): Promise<Fre
 
 export async function getStockSnapshot(): Promise<StockSnapshot> {
   const [
-    outlets, allHarvests, distAgg, saleAgg, unitsRaw, distByOutlet, saleByOutlet, distByUnit, ledger, outletPosItems
+    outlets, allHarvests, distAgg, saleAgg, unitsRaw, distByOutlet, saleByOutlet, distByUnit, ledger, outletPosItems, distRows
   ] = await Promise.all([
     prisma.outlet.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
     prisma.harvest.findMany({
@@ -741,6 +778,11 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
     prisma.orderItem.findMany({
       where: { weightKg: { gt: 0 }, order: { channel: 'pos', status: { not: 'cancelled' }, salesPoint: { not: 'farm' } } },
       select: { weightKg: true, lineTotal: true, order: { select: { id: true, salesPoint: true } } }
+    }),
+    prisma.stockDistribution.findMany({
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 30,
+      include: { outlet: { select: { name: true } } }
     })
   ]);
 
@@ -822,6 +864,19 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
     unitsRaw.map((u) => toUnitStock(u, allHarvests, ledgerById, distByUnitMap, startToday))
   );
   const harvests = allHarvests.slice(0, 60).map(toHarvestRecord);
+  const distributions: DistributionRecord[] = distRows.map((d) => ({
+    id: d.id,
+    outletId: d.outletId,
+    outletName: d.outlet?.name ?? d.outletId,
+    sourceUnitId: d.sourceUnitId,
+    sourceLabel: d.sourceLabel,
+    pieces: d.pieces,
+    weightKg: r3(d.weightKg),
+    estimated: d.estimated,
+    note: d.note,
+    recordedBy: d.recordedBy,
+    createdAt: d.createdAt.toISOString()
+  }));
 
   const outletRows: OutletStock[] = outlets.map((o) => {
     const d = distByOutlet.find((x) => x.outletId === o.id)?._sum;
@@ -887,7 +942,8 @@ export async function getStockSnapshot(): Promise<StockSnapshot> {
     outlets: outletRows,
     lowStock: { count: lowOutlets.length, outlets: lowOutlets },
     units,
-    harvests
+    harvests,
+    distributions
   };
 }
 
@@ -1655,6 +1711,83 @@ export async function recordDistribution(
       outletName: outlet.name,
       sourceUnitId: source?.id ?? null,
       sourceLabel: source?.label ?? null
+    }
+  };
+}
+
+/**
+ * Removes a mistaken send-out and returns that stock to the farm. Blocked once
+ * any of the fish from that cage/pond have already been sold at the outlet,
+ * so removing a send-out can never push the outlet ledger negative.
+ */
+export async function deleteDistribution(id: string, actor: StockActor) {
+  if (!id) return { ok: false as const, error: 'Distribution id is required.' };
+  const existing = await prisma.stockDistribution.findUnique({
+    where: { id },
+    include: { outlet: { select: { name: true } }, sourceUnit: { select: { type: true } } }
+  });
+  if (!existing) return { ok: false as const, error: 'Send-out record not found.' };
+  const outletName = existing.outlet?.name ?? 'selected';
+  const source = existing.sourceLabel || (existing.sourceUnitId ? 'the selected cage/pond' : '');
+
+  const snap = await getStockSnapshot();
+  const outletStock = snap.outlets.find((o) => o.id === existing.outletId);
+  const soldAtOutlet = outletStock
+    ? outletStock.soldKg > 0 || outletStock.soldPieces > 0
+    : false;
+
+  // For cage/pond send-outs, check the source's own unsold balance at this
+  // outlet (another cage's stock cannot cover for this one).
+  if (existing.sourceUnitId) {
+    const fs = snap.freshSources.find((s) => s.id === existing.sourceUnitId);
+    if (fs) {
+      const avail = fs.outlets.find((o) => o.outletId === existing.outletId);
+      const availKg = avail?.availableKg ?? 0;
+      const availPieces = avail?.availablePieces ?? 0;
+      if (availKg + 0.0005 < existing.weightKg || availPieces + 0.5 < existing.pieces) {
+        return {
+          ok: false as const,
+          error: `Cannot remove this send-out - only ${availKg} kg / ${availPieces} pieces from ${source} are still unsold at ${outletName}. Undo the outlet sales or POS sales from ${source} first.`
+        };
+      }
+    }
+  }
+
+  // The outlet as a whole must still be able to cover the removal.
+  if (outletStock) {
+    if (outletStock.kg + 0.0005 < existing.weightKg || outletStock.pieces + 0.5 < existing.pieces) {
+      return {
+        ok: false as const,
+        error: `Cannot remove this send-out - ${outletName} has already sold some of that stock (${outletStock.kg} kg / ${outletStock.pieces} pieces left). Undo the outlet sales first.`
+      };
+    }
+  } else if (soldAtOutlet) {
+    return {
+      ok: false as const,
+      error: `Cannot remove this send-out - ${outletName} already has sales recorded against its stock.`
+    };
+  }
+
+  await prisma.stockDistribution.delete({ where: { id } });
+  await logActivity({
+    actorType: actor.type,
+    actorId: actor.id ?? null,
+    actorName: actor.name,
+    action: 'stock.distribution_delete',
+    entityType: 'StockDistribution',
+    entityId: id,
+    summary: `removed send-out of ${existing.pieces} pieces (${r3(existing.weightKg)} kg) to the ${outletName} outlet${source ? ` from ${source}` : ''} - stock returned to the farm`
+  });
+  return {
+    ok: true as const,
+    record: {
+      id,
+      outletId: existing.outletId,
+      outletName,
+      sourceUnitId: existing.sourceUnitId,
+      sourceLabel: existing.sourceLabel,
+      pieces: existing.pieces,
+      weightKg: r3(existing.weightKg)
     }
   };
 }

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, Fish, Plus, Send, Bot, ArrowDownCircle, ArrowUpCircle, AlertTriangle, Store } from 'lucide-react';
+import { Loader2, Fish, Plus, Send, Bot, ArrowDownCircle, ArrowUpCircle, AlertTriangle, Store, Trash2, History } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { fmtKsh } from '@/lib/utils';
 import FarmStockDashboard from '@/components/admin/FarmStockDashboard';
@@ -43,7 +43,8 @@ const emptySnapshot: Snapshot = {
   outlets: [],
   lowStock: { count: 0, outlets: [] },
   units: [],
-  harvests: []
+  harvests: [],
+  distributions: []
 };
 
 export default function AdminStockPage() {
@@ -51,6 +52,7 @@ export default function AdminStockPage() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>('distribute');
   const [saving, setSaving] = useState(false);
+  const [removingDist, setRemovingDist] = useState<string | null>(null);
 
   // Distribute form
   const [distOutlet, setDistOutlet] = useState('');
@@ -176,6 +178,29 @@ export default function AdminStockPage() {
       setSKg(''); setSAmount(''); setSNote('');
       load();
     }
+  }
+
+  async function removeDistribution(d: Snapshot['distributions'][number]) {
+    const label = `${d.pieces.toLocaleString()} pcs / ${d.weightKg} kg${d.sourceLabel ? ` from ${d.sourceLabel}` : ''} to ${d.outletName}`;
+    if (!window.confirm(`Remove the send-out of ${label}? That stock will go back to the farm.`)) return;
+    setRemovingDist(d.id);
+    try {
+      const res = await fetch(`/api/admin/stock/distribute?id=${encodeURIComponent(d.id)}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return toast.error(data.error || 'Could not remove send-out');
+      toast.success(`Send-out to ${d.outletName} removed - stock returned to the farm`);
+      load();
+    } catch {
+      toast.error('Connection issue');
+    } finally {
+      setRemovingDist(null);
+    }
+  }
+
+  function fmtSent(iso: string) {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleString('en-GB', { timeZone: 'Africa/Nairobi', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
   }
 
   async function saveThresholds(outletId: string) {
@@ -396,6 +421,52 @@ export default function AdminStockPage() {
                   {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Store className="w-4 h-4" />} Record Sale
                 </button>
               </div>
+            )}
+          </div>
+
+          {/* Recent send-outs - each can be undone by an admin if recorded by mistake */}
+          <div className="glass-strong rounded-3xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold text-primary flex items-center gap-2">
+                <History className="w-4 h-4 text-[var(--accent)]" /> Send-outs to Outlets
+              </h2>
+              <span className="text-[11px] text-muted">Newest first · removing a send-out returns that stock to the farm</span>
+            </div>
+            {snap.distributions.length === 0 ? (
+              <p className="text-sm text-muted text-center py-4">No stock has been sent to any outlet yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {snap.distributions.map((d) => (
+                  <div key={d.id} className="glass rounded-2xl p-3 flex flex-wrap items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-primary">
+                        {d.pieces.toLocaleString()} pcs · {d.weightKg.toLocaleString()} kg
+                        <span className="text-muted font-normal"> → {d.outletName}</span>
+                      </p>
+                      <p className="text-[11px] text-muted mt-0.5">
+                        {fmtSent(d.createdAt)}
+                        {d.sourceLabel ? ` · from ${d.sourceLabel}` : ' · source not recorded'}
+                        {d.recordedBy ? ` · by ${d.recordedBy}` : ''}
+                        {d.estimated ? ' · weight estimated' : ''}
+                      </p>
+                      {d.note && <p className="text-xs text-secondary mt-1 break-words">{d.note}</p>}
+                    </div>
+                    {isAdmin && (
+                      <button
+                        onClick={() => removeDistribution(d)}
+                        disabled={removingDist === d.id}
+                        className="btn-glass !py-1.5 !px-2.5 text-xs !text-red-500 hover:!text-red-600 disabled:opacity-40 shrink-0"
+                        title="Remove this send-out and return the stock to the farm"
+                      >
+                        {removingDist === d.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />} Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {!isAdmin && snap.distributions.length > 0 && (
+              <p className="text-[11px] text-muted">Only an admin can remove a send-out that was recorded by mistake.</p>
             )}
           </div>
 
